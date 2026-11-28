@@ -6,7 +6,7 @@
 // It owns no state; main.js writes the model into it and the canvas stays a pure render target.
 
 import { BLOCKS, CRYSTAL, HOTBAR } from './blocks.js';
-import { SOCKET_TOTAL } from './config.js';
+import { CORES_TO_LIGHT } from './config.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -69,7 +69,7 @@ export class Hud {
   }
 
   setCores(n) {
-    this.coresEl.innerHTML = n + '<span class="slash">/' + SOCKET_TOTAL + '</span>';
+    this.coresEl.innerHTML = n + '<span class="slash">/' + CORES_TO_LIGHT + '</span>';
   }
 
   setTime(seconds) {
@@ -113,7 +113,7 @@ export class Hud {
   }
 
   update(game) {
-    this.setCores(game.world.filledSockets());
+    this.setCores(game.world.coresSet());
     this.setTime(game.time);
     this.setDeaths(game.deaths);
     this.setGravity(game.world.gravity);

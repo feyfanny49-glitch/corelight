@@ -150,7 +150,7 @@ export class World {
 
   // ---- play ---------------------------------------------------------------------------------
 
-  filledSockets() {
+  coresSet() {
     let n = 0;
     for (const s of this.sockets) if (s.filled) n += 1;
     return n;
@@ -160,7 +160,7 @@ export class World {
     return this.sockets.find((s) => s.x === x && s.y === y && s.z === z) ?? null;
   }
 
-  fillSocket(index) {
+  setCoreInSocket(index) {
     const s = this.sockets[index];
     if (!s || s.filled) return false;
     s.filled = true;
@@ -168,7 +168,7 @@ export class World {
     return true;
   }
 
-  mine(x, y, z) {
+  mineBlock(x, y, z) {
     const type = this.get(x, y, z);
     if (!isSolid(type)) return null;
     if (type === BEACON || type === SOCKET) return null;
@@ -184,7 +184,7 @@ export class World {
     return type;
   }
 
-  place(x, y, z, type) {
+  placeBlock(x, y, z, type) {
     if (this.get(x, y, z) !== AIR) return false;
     this.set(x, y, z, type);
     return true;
@@ -210,7 +210,7 @@ export class World {
 
   flipGravity() {
     this.gravity = this.gravity === -1 ? 1 : -1;
-    const dropped = this.dropUnbraced();
+    const dropped = this.dropUnbracedBlocks();
     this.revision += 1;
     return dropped;
   }
@@ -219,7 +219,7 @@ export class World {
    * Keep everything that reaches an anchor against the new pull: the island rock, brace blocks and
    * the beacon. From a braced cell, the cell on the side it rests on is braced too. The rest detach.
    */
-  dropUnbraced() {
+  dropUnbracedBlocks() {
     const braced = new Set();
     const stack = [];
     for (const key of this.structure) {
@@ -258,7 +258,7 @@ export class World {
     return dropped;
   }
 
-  step(dt) {
+  stepFallingBlocks(dt) {
     if (!this.falling.length) return;
     const dir = this.gravity;
     for (const f of this.falling) {

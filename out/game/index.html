@@ -51,7 +51,7 @@
   #cores .slash { color: var(--dim); font-weight: 600; }
   #gravity {
     position: absolute; top: 26px; left: 50%; transform: translateX(-50%);
-    font-size: 18px; font-weight: 800; letter-spacing: 0.24em;
+    font-size: 21px; font-weight: 800; letter-spacing: 0.22em;
     padding: 9px 20px 8px 22px; border-radius: 10px;
     color: #dbeeff; background: var(--panel);
     border: 1px solid var(--line);
@@ -67,10 +67,10 @@
   #stats .row + .row { margin-top: 8px; }
   #stats .value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
   #caption {
-    position: absolute; top: 96px; left: 50%; transform: translateX(-50%);
-    max-width: 940px; text-align: center;
-    font-size: 15px; font-weight: 700; letter-spacing: 0.16em; line-height: 1.5;
-    color: #e6f7ff; padding: 9px 22px;
+    position: absolute; top: 92px; left: 50%; transform: translateX(-50%);
+    max-width: 1180px; text-align: center;
+    font-size: 30px; font-weight: 800; letter-spacing: 0.05em; line-height: 1.28;
+    color: #f2fbff; padding: 10px 24px;
     background: rgba(4, 14, 26, 0.48);
     border-radius: 4px; border-top: 1px solid rgba(111, 240, 255, 0.5);
     text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
@@ -116,34 +116,35 @@
 
   #title {
     position: absolute; inset: 0; display: flex; align-items: center;
-    padding: 0 0 0 64px;
+    padding: 0 0 0 56px;
   }
   #title .title-card {
-    width: 720px; padding: 38px 44px 40px; border-radius: 18px;
-    background: rgba(4, 13, 25, 0.7);
+    width: 700px; padding: 34px 40px 36px; border-radius: 18px;
+    background: rgba(4, 13, 25, 0.74);
     border: 1px solid rgba(128, 224, 255, 0.16);
     box-shadow: 0 30px 90px rgba(0, 0, 0, 0.5);
   }
   #title .kicker { font-size: 13px; font-weight: 700; letter-spacing: 0.4em; color: var(--cyan); }
   #title h1 {
-    margin: 12px 0 10px; font-size: clamp(62px, 8.2vw, 104px); line-height: 0.94;
+    margin: 10px 0 14px; font-size: clamp(64px, 8.4vw, 104px); line-height: 0.92;
     font-weight: 800; letter-spacing: 0.03em; color: #f8feff;
-    text-shadow: 0 0 26px rgba(111, 240, 255, 0.6), 0 0 90px rgba(64, 186, 255, 0.45), 0 6px 30px rgba(0, 0, 0, 0.6);
+    text-shadow: 0 0 26px rgba(111, 240, 255, 0.55), 0 6px 26px rgba(0, 0, 0, 0.65);
   }
-  #title .tagline { margin: 10px 0 0; max-width: 630px; font-size: 22px; line-height: 1.35; color: #eaf8ff; }
-  #title .goal { margin: 30px 0 0; font-size: 16px; font-weight: 700; letter-spacing: 0.14em; color: var(--cyan); }
-  #title .twist { margin: 12px 0 0; max-width: 680px; font-size: 14.5px; font-weight: 700; letter-spacing: 0.02em; color: var(--amber); }
-  #title .controls { margin: 14px 0 0; font-size: 16px; letter-spacing: 0.08em; color: #c3e6f7; }
+  #title .cover-line {
+    margin: 0 0 10px; max-width: 620px; font-size: 27px; line-height: 1.3;
+    font-weight: 600; color: #eaf8ff; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.8);
+  }
+  #title #twist { color: #ffc65c; }
   #title .play {
-    margin: 34px 0 0; width: fit-content; align-self: flex-start;
-    font-size: 17px; font-weight: 800; letter-spacing: 0.16em;
+    margin: 26px 0 0; width: fit-content; align-self: flex-start;
+    font-size: 18px; font-weight: 800; letter-spacing: 0.16em;
     color: #04121d; background: var(--cyan); border-radius: 6px; padding: 13px 28px;
-    box-shadow: 0 0 34px rgba(111, 240, 255, 0.5), 0 10px 28px rgba(0, 0, 0, 0.4);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
   }
 
   #card {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: rgba(2, 6, 12, 0.62);
+    background: rgba(3, 8, 16, 0.28);
   }
   .card-inner {
     text-align: center; padding: 46px 70px 42px; border-radius: 16px;
@@ -154,7 +155,7 @@
   #card .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.42em; color: var(--amber); margin-bottom: 16px; }
   #card.win .eyebrow { color: var(--cyan); }
   #card h2 { margin: 0; font-size: 50px; line-height: 1.02; letter-spacing: 0.04em; font-weight: 800; }
-  #card .sub { margin: 22px 0 0; font-size: 22px; font-weight: 700; letter-spacing: 0.14em; color: #cbeaff; font-variant-numeric: tabular-nums; }
+  #card .sub { margin: 22px 0 0; font-size: 26px; font-weight: 700; letter-spacing: 0.12em; color: #cbeaff; font-variant-numeric: tabular-nums; }
   #card .foot { margin: 26px 0 0; font-size: 17px; letter-spacing: 0.14em; color: var(--cyan); }
 </style>
 </head>
@@ -185,13 +186,11 @@
 
   <div id="title" class="hidden">
     <div class="title-card">
-    <div class="kicker">A VOXEL SANDBOX IN THE SKY</div>
-    <h1>CORELIGHT</h1>
-    <p class="tagline">eight glowing cores, one beacon — mine them and light the sky</p>
-    <p class="goal">goal: set all 8 cores in the beacon's sockets</p>
-    <p class="twist">twist: flip gravity (F) — every unbraced block falls the other way</p>
-    <p class="controls">WASD move · SPACE jump · F flip gravity · R restart</p>
-    <p class="play">click to play</p>
+      <div class="kicker">A VOXEL SANDBOX IN THE SKY</div>
+      <h1>CORELIGHT</h1>
+      <p class="cover-line" id="goal">mine the eight sky-cores, set them in the beacon's eight sockets.</p>
+      <p class="cover-line" id="twist">F flips gravity — every block that isn't braced falls the other way.</p>
+      <p class="play">click to play</p>
     </div>
   </div>
 

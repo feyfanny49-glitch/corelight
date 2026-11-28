@@ -14,13 +14,13 @@ const GOAL_CAPTION = "MINE THE 8 SKY-CORES → SET THEM IN THE BEACON'S 8 SOCKET
 function cover(game) {
   game.toTitle();
   game.world.gravity = -1;
-  for (let i = 0; i < 8; i += 1) game.world.fillSocket(i);
+  for (let i = 0; i < 8; i += 1) game.world.setCoreInSocket(i);
   game.hud.setTitle(true);
-  game.hud.setHudVisible(false);
+  game.hud.setHudVisible(true);
   game.hud.hideCard();
   game.hud.setCaption('');
   game.view.setSky('day');
-  game.camera = { pos: { x: 28, y: -8, z: 36 }, look: { x: -18, y: 5, z: -2 }, fov: 60 };
+  game.camera = { pos: { x: 30, y: -9, z: 36 }, look: { x: -22, y: 5, z: -2 }, fov: 60 };
 }
 
 function twist(game) {
@@ -50,7 +50,7 @@ function twist(game) {
 function goal(game) {
   game.start();
   game.world.gravity = -1;
-  for (let i = 0; i < 5; i += 1) game.world.fillSocket(i);
+  for (let i = 0; i < 5; i += 1) game.world.setCoreInSocket(i);
   game.crystals = 1;
   game.selected = 0;
   game.time = 34;
@@ -70,7 +70,7 @@ function goal(game) {
 
 function lost(game) {
   game.start();
-  for (let i = 0; i < 3; i += 1) game.world.fillSocket(i);
+  for (let i = 0; i < 3; i += 1) game.world.setCoreInSocket(i);
   game.world.gravity = -1;
   game.crystals = 2;
   game.time = 134;
@@ -84,7 +84,7 @@ function lost(game) {
   game.hud.setCaption('');
   game.hud.showCard('lost', 'YOU FELL OUT OF THE SKY', 'CORES 3/8 · TIME 2:14', 'R to restart');
   game.view.setSky('void');
-  game.camera = { pos: { x: 8, y: -46, z: 34 }, look: { x: 0, y: -2, z: 0 }, fov: 60 };
+  game.camera = { pos: { x: 2, y: -30, z: 27 }, look: { x: 0, y: -4, z: 0 }, fov: 64 };
 }
 
 /**
@@ -97,6 +97,6 @@ export function stageShot(name, game) {
   else if (name === 'lost') lost(game);
   else cover(game);
   game.animTime = 3.2;
-  game.view.sync();
+  game.view.syncBlocks();
   game.view.render(game);
 }

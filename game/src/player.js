@@ -31,12 +31,12 @@ export class Player {
     this.bob = 0;
   }
 
-  eye() {
+  eyePosition() {
     return { x: this.pos.x, y: this.pos.y + PLAYER.eye, z: this.pos.z };
   }
 
   /** Does the box at this position touch any solid block? */
-  blocked(x, y, z) {
+  collides(x, y, z) {
     const h = PLAYER.width / 2 - 0.002;
     const x0 = Math.floor(x - h);
     const x1 = Math.floor(x + h);
@@ -54,7 +54,7 @@ export class Player {
     return false;
   }
 
-  update(dt, input) {
+  move(dt, input) {
     const g = this.world.gravity;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
@@ -82,13 +82,13 @@ export class Player {
 
     const dx = this.vel.x * dt;
     this.pos.x += dx;
-    if (this.blocked(this.pos.x, this.pos.y, this.pos.z)) {
+    if (this.collides(this.pos.x, this.pos.y, this.pos.z)) {
       this.pos.x -= dx;
       this.vel.x = 0;
     }
     const dz = this.vel.z * dt;
     this.pos.z += dz;
-    if (this.blocked(this.pos.x, this.pos.y, this.pos.z)) {
+    if (this.collides(this.pos.x, this.pos.y, this.pos.z)) {
       this.pos.z -= dz;
       this.vel.z = 0;
     }
@@ -100,7 +100,7 @@ export class Player {
     for (let i = 0; i < slices; i += 1) {
       const was = this.pos.y;
       this.pos.y += slice;
-      if (this.blocked(this.pos.x, this.pos.y, this.pos.z)) {
+      if (this.collides(this.pos.x, this.pos.y, this.pos.z)) {
         this.pos.y = was;
         hitY = true;
         break;

@@ -7,7 +7,7 @@
 
 import * as THREE from 'three';
 import { AIR, BLOCKS, CRYSTAL, HOTBAR, STONE } from './blocks.js';
-import { PLAYER, SOCKET_TOTAL, VIEW } from './config.js';
+import { PLAYER, CORES_TO_LIGHT, VIEW } from './config.js';
 import { parseKey } from './math.js';
 
 const SKIES = {
@@ -28,20 +28,20 @@ const SKIES = {
     fill: 0.6,
   },
   void: {
-    top: [0.012, 0.022, 0.05],
-    mid: [0.03, 0.05, 0.11],
-    bottom: [0.07, 0.1, 0.17],
-    sun: [0.08, 0.1, 0.16],
-    fog: '#070b14',
-    fogNear: 80,
-    fogFar: 380,
-    hemiSky: '#2b3d5c',
-    hemiGround: '#0a111d',
-    hemi: 0.9,
-    dir: 0.8,
-    dirColor: '#7f99c4',
-    bounce: 0.5,
-    fill: 0.25,
+    top: [0.06, 0.1, 0.17],
+    mid: [0.12, 0.2, 0.32],
+    bottom: [0.2, 0.3, 0.44],
+    sun: [0.18, 0.22, 0.3],
+    fog: '#122238',
+    fogNear: 90,
+    fogFar: 420,
+    hemiSky: '#8fb0dd',
+    hemiGround: '#22303f',
+    hemi: 2.2,
+    dir: 2.2,
+    dirColor: '#c8dcf8',
+    bounce: 2.2,
+    fill: 1.2,
   },
 };
 
@@ -132,7 +132,7 @@ export class View {
     this.buildHeld();
     this.setSky('day');
     this.resize();
-    this.sync();
+    this.syncBlocks();
   }
 
   // ---- construction -------------------------------------------------------------------------
@@ -305,13 +305,13 @@ export class View {
 
   // ---- world sync ---------------------------------------------------------------------------
 
-  bind(world) {
+  bindWorld(world) {
     this.world = world;
     this.lastRevision = -1;
-    this.sync();
+    this.syncBlocks();
   }
 
-  sync() {
+  syncBlocks() {
     if (!this.world) return;
     const counts = new Map();
     for (const id of this.meshes.keys()) counts.set(id, 0);
@@ -335,11 +335,11 @@ export class View {
       mesh.count = counts.get(type);
       mesh.instanceMatrix.needsUpdate = true;
     }
-    this.syncGlow();
+    this.syncGlows();
     this.lastRevision = this.world.revision;
   }
 
-  syncGlow() {
+  syncGlows() {
     const cores = this.world.cores;
     for (let i = 0; i < this.coreSprites.length; i += 1) {
       const sprite = this.coreSprites[i];
@@ -384,7 +384,7 @@ export class View {
     this.camera.updateProjectionMatrix();
   }
 
-  setCamera(c) {
+  frameCamera(c) {
     this.camera.up.set(0, 1, 0);
     this.camera.position.set(c.pos.x, c.pos.y, c.pos.z);
     this.camera.lookAt(c.look.x, c.look.y, c.look.z);
@@ -395,7 +395,7 @@ export class View {
     }
   }
 
-  applyPlayer(player) {
+  followPlayer(player) {
     this.camera.up.set(0, 1, 0);
     this.camera.position.set(
       player.pos.x,
@@ -405,7 +405,7 @@ export class View {
     this.camera.rotation.set(player.pitch, player.yaw, 0);
   }
 
-  setHeld(game) {
+  showHeldBlock(game) {
     const showing = !game.camera && (game.mode === 'play' || game.mode === 'won');
     this.held.visible = showing;
     if (!showing) return;
@@ -417,20 +417,23 @@ export class View {
   }
 
   render(game) {
-    if (game.camera) this.setCamera(game.camera);
-    else this.applyPlayer(game.player);
-    if (this.world.revision !== this.lastRevision) this.sync();
-    const filled = this.world.filledSockets();
-    const win = filled >= SOCKET_TOTAL;
+    if (game.camera) this.frameCamera(game.camera);
+    else this.followPlayer(game.player);
+    if (this.world.revision !== this.lastRevision) this.syncBlocks();
+    const filled = this.world.coresSet();
+    const win = filled >= CORES_TO_LIGHT;
     const pulse = win ? 1 + Math.sin(game.animTime * 3) * 0.12 : 1;
     const level = (win ? 1.6 : 0.3 + filled * 0.09) * pulse;
     for (const beam of this.beams) {
       beam.uniforms.uIntensity.value = level * (beam.inner ? 0.55 : 0.3);
       beam.uniforms.uTime.value = game.animTime;
     }
+    // A lit beacon throws a wider halo than a half-filled one.
+    const halo = win ? 2.3 : 1;
+    this.beams[0].mesh.scale.set(halo, 1, halo);
     this.beaconGlow.material.opacity = win ? 0.6 : 0.22;
     this.beaconGlow.scale.setScalar(win ? 4.2 : 2.2);
-    this.setHeld(game);
+    this.showHeldBlock(game);
     this.renderer.render(this.scene, this.camera);
   }
 }

@@ -21,7 +21,7 @@ export const REACH = 6.5;
 export const RAY_STEP = 0.06;
 
 export const CORE_TOTAL = 8;
-export const SOCKET_TOTAL = 8;
+export const CORES_TO_LIGHT = 8;
 
 export const FALL_ACCEL = 26;
 export const FALL_MAX = 220;
