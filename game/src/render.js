@@ -340,7 +340,7 @@ export class View {
   }
 
   syncGlows() {
-    const cores = this.world.cores;
+    const cores = this.world.beacon.cores;
     for (let i = 0; i < this.coreSprites.length; i += 1) {
       const sprite = this.coreSprites[i];
       const core = cores[i];
@@ -349,7 +349,7 @@ export class View {
     }
     for (let i = 0; i < this.socketSprites.length; i += 1) {
       const sprite = this.socketSprites[i];
-      const socket = this.world.sockets[i];
+      const socket = this.world.beacon.sockets[i];
       sprite.visible = Boolean(socket) && !socket.filled;
       if (socket) sprite.position.set(socket.x, socket.y + 0.55, socket.z);
     }
@@ -420,7 +420,7 @@ export class View {
     if (game.camera) this.frameCamera(game.camera);
     else this.followPlayer(game.player);
     if (this.world.revision !== this.lastRevision) this.syncBlocks();
-    const filled = this.world.coresSet();
+    const filled = this.world.beacon.coresSet();
     const win = filled >= CORES_TO_LIGHT;
     const pulse = win ? 1 + Math.sin(game.animTime * 3) * 0.12 : 1;
     const level = (win ? 1.6 : 0.3 + filled * 0.09) * pulse;

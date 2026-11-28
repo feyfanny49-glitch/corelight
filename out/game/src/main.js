@@ -1,19 +1,23 @@
-// main.js — boot and the hands: the fixed-timestep loop, every input, and the frozen ?shot= handoff.
+// main.js — boot and the frame loop: the CorelightGame rules, the fixed 60 Hz step and the ?shot= handoff.
 // CORELIGHT is a first-person voxel sandbox on floating sky islands.
 // The twist: F flips gravity, and every flip drops each block that nothing braces, so the islands rearrange under you.
 // The goal: mine the eight sky-cores and set them in the beacon's eight sockets to light it.
-// This file wires the world, player, view and HUD together and owns the mouse and the keyboard.
+// The game class only decides what an action means; the world, the terrain, the flip, the beacon and the sound do the work.
 // A ?shot= URL stages one scene, freezes the clock and reports window.__shotFacts for the harness.
 
 import { AIR, CRYSTAL, HOTBAR, SOCKET } from './blocks.js';
+import { AudioBank } from './audio.js';
 import {
-  MAX_FRAME, REACH, SEED, CORES_TO_LIGHT, STEP, VOID_HIGH, VOID_LOW, VOID_SIDE, PLAYER,
+  CORES_TO_LIGHT, MAX_FRAME, PLAYER, REACH, SEED, STEP, VOID_HIGH, VOID_LOW, VOID_SIDE,
 } from './config.js';
+import { flipGravity as flipWorldGravity, stepFallingBlocks } from './gravity.js';
 import { Hud, formatTime } from './hud.js';
+import { bindInput, readKeys } from './input.js';
 import { clamp, lookDirection, overlaps } from './math.js';
 import { Player } from './player.js';
 import { View } from './render.js';
 import { stageShot } from './shots.js';
+import { mineBlock as mineWorldBlock, placeBlock as placeWorldBlock } from './terrain.js';
 import { World } from './world.js';
 
 class CorelightGame {
@@ -23,6 +27,8 @@ class CorelightGame {
     this.player = new Player(this.world);
     this.view = new View(canvas, this.world);
     this.hud = new Hud();
+    this.audio = new AudioBank();
+    this.soundOn = true;
     this.mode = 'title';
     this.time = 0;
     this.animTime = 0;
@@ -39,6 +45,7 @@ class CorelightGame {
     this.hud.setGravity(-1);
     this.hud.selectSlot(0);
     this.hud.setCrystals(0);
+    this.hud.setSound(true);
     this.view.syncBlocks();
   }
 
@@ -46,6 +53,7 @@ class CorelightGame {
 
   start() {
     if (this.mode !== 'title') return;
+    this.audio.unlock();
     this.mode = 'play';
     this.camera = null;
     this.time = 0;
@@ -87,10 +95,11 @@ class CorelightGame {
     this.view.syncBlocks();
   }
 
-  win() {
+  winBeacon() {
     if (this.mode !== 'play') return;
     this.mode = 'won';
     this.hud.setCaption('');
+    this.audio.win();
     this.hud.showCard(
       'win',
       'SKY LIT',
@@ -99,16 +108,17 @@ class CorelightGame {
     );
   }
 
-  lose() {
+  loseOutOfSky() {
     if (this.mode !== 'play') return;
     this.mode = 'lost';
     this.deaths += 1;
     this.player.vel = { x: 0, y: 0, z: 0 };
     this.hud.setCaption('');
+    this.audio.fail();
     this.hud.showCard(
       'lost',
       'YOU FELL OUT OF THE SKY',
-      `CORES ${this.world.coresSet()}/8 · TIME ${formatTime(this.time)}`,
+      `CORES ${this.world.beacon.coresSet()}/8 · TIME ${formatTime(this.time)}`,
       'R to restart',
     );
     this.view.setSky('void');
@@ -116,9 +126,10 @@ class CorelightGame {
 
   // ---- the twist and the hands --------------------------------------------------------------
 
-  flip() {
+  flipGravity() {
     if (this.mode !== 'play') return;
-    this.world.flipGravity();
+    flipWorldGravity(this.world);
+    this.audio.flip();
     this.hud.setGravity(this.world.gravity);
   }
 
@@ -131,11 +142,16 @@ class CorelightGame {
     if (this.mode !== 'play') return;
     const hit = this.aim();
     if (!hit) return;
-    const type = this.world.mineBlock(hit.x, hit.y, hit.z);
-    if (type === CRYSTAL) {
-      this.crystals += 1;
-      this.hud.setCrystals(this.crystals);
-    }
+    const type = mineWorldBlock(this.world, hit.x, hit.y, hit.z);
+    if (!type) return;
+    this.audio.mine();
+    if (type === CRYSTAL) this.collectCore();
+  }
+
+  collectCore() {
+    this.crystals += 1;
+    this.hud.setCrystals(this.crystals);
+    this.audio.core();
   }
 
   placeBlock() {
@@ -143,13 +159,14 @@ class CorelightGame {
     const hit = this.aim();
     if (!hit || !hit.before) return;
     if (hit.type === SOCKET) {
-      const socket = this.world.socketAt(hit.x, hit.y, hit.z);
+      const socket = this.world.beacon.socketAt(hit.x, hit.y, hit.z);
       if (!socket || socket.filled || this.crystals <= 0) return;
-      const index = this.world.sockets.indexOf(socket);
-      if (this.world.setCoreInSocket(index)) {
+      const index = this.world.beacon.sockets.indexOf(socket);
+      if (this.world.beacon.setCoreInSocket(index)) {
         this.crystals -= 1;
         this.hud.setCrystals(this.crystals);
-        if (this.world.coresSet() >= CORES_TO_LIGHT) this.win();
+        this.audio.socket();
+        if (this.world.beacon.winBeacon()) this.winBeacon();
       }
       return;
     }
@@ -168,12 +185,18 @@ class CorelightGame {
       z0: this.player.pos.z - h, z1: this.player.pos.z + h,
     };
     if (overlaps(block, body)) return;
-    this.world.placeBlock(cell.x, cell.y, cell.z, type);
+    if (placeWorldBlock(this.world, cell.x, cell.y, cell.z, type)) this.audio.place();
   }
 
   selectSlot(index) {
     this.selected = clamp(index, 0, HOTBAR.length - 1);
     this.hud.selectSlot(this.selected);
+  }
+
+  toggleSound() {
+    this.soundOn = !this.soundOn;
+    this.audio.setEnabled(this.soundOn);
+    this.hud.setSound(this.soundOn);
   }
 
   // ---- clock --------------------------------------------------------------------------------
@@ -188,11 +211,11 @@ class CorelightGame {
     if (this.mode === 'play') {
       this.time += dt;
       this.player.move(dt, this.input);
-      this.world.stepFallingBlocks(dt);
-      if (this.world.coresSet() >= CORES_TO_LIGHT) this.win();
-      else if (this.isInVoid()) this.lose();
+      stepFallingBlocks(this.world, dt);
+      if (this.world.beacon.winBeacon()) this.winBeacon();
+      else if (this.isInVoid()) this.loseOutOfSky();
     } else {
-      this.world.stepFallingBlocks(dt);
+      stepFallingBlocks(this.world, dt);
     }
     this.hud.update(this);
   }
@@ -216,12 +239,6 @@ class CorelightGame {
   simulate(seconds) {
     const steps = Math.max(1, Math.round(seconds / STEP));
     for (let i = 0; i < steps; i += 1) this.tick(STEP);
-  }
-
-  readKeys(keys) {
-    this.input.forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-    this.input.strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-    this.input.jump = keys.has('Space');
   }
 }
 
@@ -259,7 +276,7 @@ function bootShot(name) {
 if (shotName) {
   bootShot(shotName);
 } else {
-  const keys = new Set();
+  const input = bindInput(game, canvas);
   let last = performance.now();
   let acc = 0;
 
@@ -268,7 +285,7 @@ if (shotName) {
     const dt = Math.min(MAX_FRAME, Math.max(0, (now - last) / 1000));
     last = now;
     if (!game.frozen) {
-      game.readKeys(keys);
+      readKeys(game, input.keys);
       if (game.mode === 'title') {
         game.idle(dt);
       } else {
@@ -285,75 +302,6 @@ if (shotName) {
     game.view.render(game);
   };
 
-  window.addEventListener('keydown', (event) => {
-    if (['Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(event.code)) event.preventDefault();
-    if (event.repeat) return;
-    keys.add(event.code);
-    if (event.code === 'KeyF') game.flip();
-    if (event.code === 'KeyR') game.restart();
-    if (event.code.startsWith('Digit')) game.selectSlot(Number(event.code.slice(5)) - 1);
-  });
-  window.addEventListener('keyup', (event) => keys.delete(event.code));
-  window.addEventListener('blur', () => keys.clear());
-
-  // Look with the pointer lock; if a browser refuses the lock, fall back to dragging the mouse.
-  const requestLock = () => {
-    try {
-      const pending = canvas.requestPointerLock?.();
-      if (pending && pending.catch) pending.catch(() => {});
-    } catch {
-      // pointer lock is optional: drag-look is the fallback
-    }
-  };
-  let drag = null;
-  const look = (dx, dy, speed) => {
-    game.player.yaw -= dx * speed;
-    game.player.pitch = clamp(game.player.pitch - dy * speed, -1.45, 1.45);
-  };
-
-  canvas.addEventListener('mousedown', (event) => {
-    if (game.mode === 'title') {
-      game.start();
-      requestLock();
-      return;
-    }
-    if (game.mode !== 'play') return;
-    if (document.pointerLockElement === canvas) {
-      if (event.button === 0) game.mineBlock();
-      else if (event.button === 2) game.placeBlock();
-      return;
-    }
-    drag = { x: event.clientX, y: event.clientY, moved: 0 };
-    requestLock();
-    event.preventDefault();
-  });
-  canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-  window.addEventListener('mousemove', (event) => {
-    if (document.pointerLockElement === canvas && game.mode === 'play') {
-      look(event.movementX, event.movementY, 0.0024);
-    } else if (drag && game.mode === 'play') {
-      const dx = event.clientX - drag.x;
-      const dy = event.clientY - drag.y;
-      drag.x = event.clientX;
-      drag.y = event.clientY;
-      drag.moved += Math.abs(dx) + Math.abs(dy);
-      look(dx, dy, 0.005);
-    }
-  });
-  window.addEventListener('mouseup', (event) => {
-    if (!drag) return;
-    const click = drag.moved < 6;
-    drag = null;
-    if (!click || game.mode !== 'play') return;
-    if (event.button === 0) game.mineBlock();
-    else if (event.button === 2) game.placeBlock();
-  });
-  canvas.addEventListener('wheel', (event) => {
-    event.preventDefault();
-    if (game.mode !== 'play') return;
-    const dir = Math.sign(event.deltaY) || 1;
-    game.selectSlot((game.selected + dir + HOTBAR.length) % HOTBAR.length);
-  }, { passive: false });
   window.addEventListener('resize', () => game.view.resize());
 
   requestAnimationFrame((now) => {

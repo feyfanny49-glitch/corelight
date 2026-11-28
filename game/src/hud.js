@@ -23,6 +23,7 @@ export class Hud {
     this.deathsEl = document.getElementById('deaths');
     this.gravityEl = document.getElementById('gravity');
     this.captionEl = document.getElementById('caption');
+    this.soundEl = document.getElementById('sound');
     this.hotbarEl = document.getElementById('hotbar');
     this.titleEl = document.getElementById('title');
     this.cardEl = document.getElementById('card');
@@ -91,6 +92,11 @@ export class Hud {
     this.captionEl.style.display = text ? '' : 'none';
   }
 
+  setSound(on) {
+    this.soundEl.textContent = on ? 'M  sound: on' : 'M  sound: off';
+    this.soundEl.classList.toggle('off', !on);
+  }
+
   setTitle(visible) {
     this.titleEl.classList.toggle('hidden', !visible);
   }
@@ -113,7 +119,7 @@ export class Hud {
   }
 
   update(game) {
-    this.setCores(game.world.coresSet());
+    this.setCores(game.world.beacon.coresSet());
     this.setTime(game.time);
     this.setDeaths(game.deaths);
     this.setGravity(game.world.gravity);

@@ -8,7 +8,7 @@
   CORELIGHT — a first-person voxel sandbox on floating sky islands.
   The twist: F flips gravity, and every flip drops each block that nothing braces, so the islands rearrange under you.
   The goal: mine the eight sky-cores and set them in the beacon's eight sockets to light it.
-  Controls: WASD walk, Space jump, mouse drag look, left click mine, right click place, 1-9 hotbar, F flip gravity, R restart.
+  Controls: WASD walk, Space jump, mouse drag look, left click mine, right click place, 1-9 hotbar, F flip gravity, M sound, R restart.
 -->
 <meta name="description" content="CORELIGHT: a first-person voxel sandbox on floating sky islands. Mine eight glowing sky-cores, set them in the beacon's sockets to light the sky, and flip gravity so unbraced blocks fall the other way.">
 <link rel="icon" href="data:,">
@@ -67,14 +67,22 @@
   #stats .row + .row { margin-top: 8px; }
   #stats .value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
   #caption {
-    position: absolute; top: 92px; left: 50%; transform: translateX(-50%);
-    max-width: 1180px; text-align: center;
-    font-size: 30px; font-weight: 800; letter-spacing: 0.05em; line-height: 1.28;
-    color: #f2fbff; padding: 10px 24px;
-    background: rgba(4, 14, 26, 0.48);
-    border-radius: 4px; border-top: 1px solid rgba(111, 240, 255, 0.5);
-    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+    position: absolute; top: 96px; left: 50%; transform: translateX(-50%);
+    width: max-content; max-width: 1240px; text-align: center;
+    font-size: 64px; font-weight: 800; letter-spacing: 0.01em; line-height: 1.1;
+    color: #f2fbff; padding: 14px 30px;
+    background: rgba(4, 14, 26, 0.7);
+    border-radius: 8px; border-top: 2px solid rgba(111, 240, 255, 0.65);
+    text-shadow: 0 3px 16px rgba(0, 0, 0, 0.85);
   }
+  #sound {
+    position: absolute; left: 28px; bottom: 20px;
+    font-size: 16px; font-weight: 700; letter-spacing: 0.16em;
+    color: #cfe9f8; background: rgba(4, 14, 26, 0.55);
+    border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+  }
+  #sound.off { color: var(--amber); border-color: rgba(255, 178, 36, 0.5); }
   #crosshair { position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; transform: translate(-50%, -50%); }
   #crosshair i { position: absolute; background: rgba(255, 255, 255, 0.86); box-shadow: 0 0 6px rgba(0, 0, 0, 0.6); }
   #crosshair i:nth-child(1) { left: 9px; top: 0; width: 2px; height: 20px; }
@@ -152,11 +160,11 @@
     box-shadow: 0 40px 110px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
   #card.win .card-inner { border-color: rgba(111, 240, 255, 0.55); box-shadow: 0 0 90px rgba(60, 220, 255, 0.25), 0 40px 110px rgba(0, 0, 0, 0.6); }
-  #card .eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.42em; color: var(--amber); margin-bottom: 16px; }
+  #card .eyebrow { font-size: 15px; font-weight: 700; letter-spacing: 0.42em; color: var(--amber); margin-bottom: 18px; }
   #card.win .eyebrow { color: var(--cyan); }
-  #card h2 { margin: 0; font-size: 50px; line-height: 1.02; letter-spacing: 0.04em; font-weight: 800; }
-  #card .sub { margin: 22px 0 0; font-size: 26px; font-weight: 700; letter-spacing: 0.12em; color: #cbeaff; font-variant-numeric: tabular-nums; }
-  #card .foot { margin: 26px 0 0; font-size: 17px; letter-spacing: 0.14em; color: var(--cyan); }
+  #card h2 { margin: 0; font-size: 64px; line-height: 1.02; letter-spacing: 0.04em; font-weight: 800; }
+  #card .sub { margin: 24px 0 0; font-size: 36px; font-weight: 700; letter-spacing: 0.1em; color: #cbeaff; font-variant-numeric: tabular-nums; }
+  #card .foot { margin: 30px 0 0; font-size: 46px; font-weight: 800; letter-spacing: 0.12em; color: var(--cyan); }
 </style>
 </head>
 <body>
@@ -177,10 +185,11 @@
       </div>
     </div>
     <div id="caption"></div>
+    <div id="sound">M  sound: on</div>
     <div id="crosshair"><i></i><i></i></div>
     <div id="bottom">
       <div id="hotbar"></div>
-      <div id="hint">left click: mine · right click: place · F: flip gravity</div>
+      <div id="hint">left click: mine · right click: place · F: flip gravity · M: sound</div>
     </div>
   </div>
 

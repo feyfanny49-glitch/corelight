@@ -53,8 +53,9 @@ Fall into the void and the run ends with `YOU FELL OUT OF THE SKY`; R starts a f
 
 ## Layout
 
-- `game/` — the game: `index.html`, the HUD/CSS overlay and `src/` modules for config, math, seeded
-  rng, blocks, world, player, renderer, HUD, shot staging and the main loop.
+- `game/` — the game: `index.html` and one `src/` module per job — `world-gen`, `terrain`, `gravity`,
+  `beacon`, `player`, `render`, `hud`, `audio`, `input`, `shots`, plus `config`, `math`, `rng` and the
+  `main` loop.
 - `screenshots/` — the four real renders, cover first.
 - `shots.json` — the scene behind each screenshot.
 - `main.ts` — packages `game/` and `screenshots/` into `out/dossier.json`.
