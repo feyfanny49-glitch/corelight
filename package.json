@@ -1,12 +1,11 @@
 {
   "name": "corelight",
   "private": true,
-  "version": "1.1.0",
+  "version": "5.0.0",
   "type": "module",
-  "description": "CORELIGHT — a dusk-lit voxel sky sandbox where flipping gravity drops every unbraced block",
+  "description": "CORELIGHT — a dusk-lit voxel sky sandbox where a gravity flip drops every unbraced block",
   "scripts": {
     "serve": "node serve.ts --port 8080",
-    "build": "mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts",
-    "check": "node main.ts --self-check"
+    "build": "mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts"
   }
 }

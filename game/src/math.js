@@ -1,35 +1,41 @@
-// math.js — the small shared helpers: clamping, cell keys, a stable cell hash, look vectors and box overlap.
-// CORELIGHT is a first-person voxel sandbox on floating islands, so almost every rule talks about a unit cell.
-// A cell (x, y, z) is the cube from (x, y, z) to (x + 1, y + 1, z + 1); its centre is half a block further.
-// Keeping key building, hashing and look vectors identical everywhere is what makes the shots reproducible.
-// v4 pass: unchanged helpers. `cellKey`/`splitKey` are what the MINED tally rides on, since mining a cell and
-// removing its key are the same act in world.js.
+// math.js — the handful of numeric helpers the voxel code leans on: clamping, a frame-rate independent
+// approach, eased curves for the HUD, and the cell key that turns an integer coordinate into one string.
+// Keeping them here means the world, the player and the renderer agree on the same tiny vocabulary.
 
 export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
-/** The one spelling of a cell's address in the world's sparse map. */
-export const cellKey = (x, y, z) => x + '|' + y + '|' + z;
+export const lerp = (a, b, t) => a + (b - a) * t;
 
-export function splitKey(key) {
-  const a = key.indexOf('|');
-  const b = key.indexOf('|', a + 1);
-  return [+key.slice(0, a), +key.slice(a + 1, b), +key.slice(b + 1)];
+export const smoothstep = (t) => {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+};
+
+/** Move `a` toward `b` at a rate that does not depend on the frame length. */
+export const damp = (a, b, rate, dt) => lerp(a, b, 1 - Math.exp(-rate * dt));
+
+export const sign = (v) => (v < 0 ? -1 : 1);
+
+/** One string per voxel cell; the world is a sparse Map keyed by this. */
+export const cellKey = (x, y, z) => `${x},${y},${z}`;
+
+/** Split a cell key back into integers. */
+export function parseKey(key) {
+  const [x, y, z] = key.split(',');
+  return { x: Number(x), y: Number(y), z: Number(z) };
 }
 
-/** A stable 0..1 value for a cell: it shades blocks and scatters particles without storing extra state. */
-export function hash3(x, y, z) {
-  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(z | 0, 2147483647);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+/** A short angle difference, so yaw never drifts past ±π. */
+export function wrapAngle(a) {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
 }
 
-/** The unit vector a yaw/pitch looks along, matching a camera rotated YXZ (yaw 0 faces -Z). */
-export function lookDirection(yaw, pitch) {
-  const cp = Math.cos(pitch);
-  return { x: -Math.sin(yaw) * cp, y: Math.sin(pitch), z: -Math.cos(yaw) * cp };
-}
-
-/** Do two boxes (x0, y0, z0, x1, y1, z1) overlap? */
-export function overlaps(a, b) {
-  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0 && a.z0 < b.z1 && a.z1 > b.z0;
+/** Format seconds as m:ss, the way the HUD prints TIME. */
+export function clock(seconds) {
+  const s = Math.max(0, Math.floor(seconds));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}`;
 }

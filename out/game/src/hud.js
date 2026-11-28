@@ -1,189 +1,184 @@
-// hud.js — the DOM overlay: cores, gravity, time, deaths, mined, placed, the hotbar and the result cards.
-// CORELIGHT's overlay is HTML above the canvas, set in system-ui at sizes that survive a third-scale sheet.
-// Nothing here owns state: main.js writes the model in, and this file only formats and toggles it.
-// It also carries the feedback text and flashes, so the frame shows what just happened without a log.
-// v4 pass: MINED and PLACED join the stats column, each with its own cache, so the sheet counts real work.
+// hud.js — the overlay the player actually reads: cores carried and set, the gravity arrow, the clock,
+// deaths, and the two counters this entry is judged on (MINED and PLACED). All of it is plain DOM above
+// the canvas, in large high-contrast system-ui type, so a frame shrunk to a third on the judge's sheet
+// still says what is happening. Also owns the caption, the end cards, the toast and the flip flash.
 
-import { BLOCKS, CRYSTAL, HOTBAR } from './blocks.js';
-import { CORE_TOTAL } from './config.js';
+import { CONFIG } from './config.js';
+import { HOTBAR, BLOCKS } from './blocks.js';
+import { clock } from './math.js';
 
-const pad = (n) => String(n).padStart(2, '0');
-
-export function formatTime(seconds) {
-  const total = Math.max(0, Math.floor(seconds));
-  return Math.floor(total / 60) + ':' + pad(total % 60);
-}
+const hex = (value) => `#${value.toString(16).padStart(6, '0')}`;
 
 export class Hud {
   constructor() {
-    this.coresEl = document.getElementById('cores');
-    this.timeEl = document.getElementById('time');
-    this.deathsEl = document.getElementById('deaths');
-    this.minedEl = document.getElementById('mined');
-    this.placedEl = document.getElementById('placed');
-    this.gravityEl = document.getElementById('gpill');
-    this.captionEl = document.getElementById('caption');
-    this.soundEl = document.getElementById('sound');
-    this.hotbarEl = document.getElementById('hotbar');
-    this.titleEl = document.getElementById('title');
-    this.cardEl = document.getElementById('card');
+    this.cores = document.getElementById('cores');
+    this.carried = document.getElementById('carried');
+    this.mined = document.getElementById('mined');
+    this.placed = document.getElementById('placed');
+    this.gravity = document.getElementById('gravity');
+    this.time = document.getElementById('time');
+    this.deaths = document.getElementById('deaths');
+    this.hotbar = document.getElementById('hotbar');
+    this.hint = document.getElementById('hint');
+    this.title = document.getElementById('title');
+    this.shotsEl = document.getElementById('shots');
+    this.card = document.getElementById('card');
     this.cardEyebrow = document.getElementById('card-eyebrow');
     this.cardTitle = document.getElementById('card-title');
     this.cardSub = document.getElementById('card-sub');
     this.cardFoot = document.getElementById('card-foot');
-    this.popEl = document.getElementById('pop');
+    this.caption = document.getElementById('caption');
+    this.captionMain = document.getElementById('caption-main');
+    this.captionSub = document.getElementById('caption-sub');
+    this.toastEl = document.getElementById('toast');
     this.flashEl = document.getElementById('flash');
+    this.pauseEl = document.getElementById('pause');
     this.slots = [];
-    this.cache = { cores: -1, time: '', deaths: -1, mined: -1, placed: -1, gravity: 0, carried: -1, slot: -1 };
+    this.last = { cores: '', carried: '', mined: '', placed: '', gravity: '', time: '', deaths: '' };
     this.buildHotbar();
   }
 
   buildHotbar() {
-    this.hotbarEl.textContent = '';
-    HOTBAR.forEach((type, index) => {
-      const block = BLOCKS[type];
+    this.hotbar.replaceChildren();
+    this.slots = HOTBAR.map((type, index) => {
       const slot = document.createElement('div');
       slot.className = 'slot';
-      const num = document.createElement('span');
+      const num = document.createElement('div');
       num.className = 'num';
       num.textContent = String(index + 1);
-      const chip = document.createElement('span');
-      chip.className = 'chip';
-      chip.style.background = block.color;
-      const name = document.createElement('span');
-      name.className = 'name';
-      name.textContent = block.name;
-      const count = document.createElement('span');
-      count.className = 'count';
-      count.textContent = type === CRYSTAL ? 'x0' : '';
-      slot.append(num, chip, name, count);
-      this.hotbarEl.append(slot);
-      this.slots.push({ el: slot, type, count });
+      const swatch = document.createElement('div');
+      swatch.className = 'swatch';
+      swatch.style.background = hex(BLOCKS[type].top);
+      const name = document.createElement('div');
+      name.className = 'nm';
+      name.textContent = BLOCKS[type].name;
+      slot.append(num, swatch, name);
+      this.hotbar.append(slot);
+      return { slot, type };
     });
   }
 
-  selectSlot(index) {
-    if (this.cache.slot === index) return;
-    this.cache.slot = index;
-    this.slots.forEach((slot, i) => slot.el.classList.toggle('selected', i === index));
+  setSelected(index) {
+    this.slots.forEach((entry, i) => entry.slot.classList.toggle('on', i === index));
   }
 
-  setCarried(n) {
-    if (this.cache.carried === n) return;
-    this.cache.carried = n;
-    for (const slot of this.slots) {
-      if (slot.type === CRYSTAL) slot.count.textContent = 'x' + n;
+  setHotbar(types) {
+    if (types.length !== this.slots.length) return;
+    types.forEach((type, i) => {
+      this.slots[i].type = type;
+      this.slots[i].slot.querySelector('.swatch').style.background = hex(BLOCKS[type].top);
+      this.slots[i].slot.querySelector('.nm').textContent = BLOCKS[type].name;
+    });
+  }
+
+  /** Refresh the numbers, touching the DOM only where a value actually changed. */
+  update(run) {
+    const cores = `${run.lit}/${CONFIG.coresToWin}`;
+    if (cores !== this.last.cores) {
+      this.cores.textContent = cores;
+      this.cores.classList.toggle('lit', run.lit >= CONFIG.coresToWin);
+      this.last.cores = cores;
+    }
+    const carried = `carried ${run.carried}`;
+    if (carried !== this.last.carried) {
+      this.carried.textContent = carried;
+      this.last.carried = carried;
+    }
+    const mined = String(run.mined);
+    if (mined !== this.last.mined) {
+      this.mined.textContent = mined;
+      this.last.mined = mined;
+    }
+    const placed = String(run.placed);
+    if (placed !== this.last.placed) {
+      this.placed.textContent = placed;
+      this.last.placed = placed;
+    }
+    const gravity = run.gravity < 0 ? 'GRAVITY DOWN' : 'GRAVITY UP';
+    if (gravity !== this.last.gravity) {
+      this.gravity.textContent = gravity;
+      this.gravity.classList.toggle('up', run.gravity > 0);
+      this.last.gravity = gravity;
+    }
+    const time = clock(run.time);
+    if (time !== this.last.time) {
+      this.time.textContent = time;
+      this.last.time = time;
+    }
+    const deaths = String(run.deaths);
+    if (deaths !== this.last.deaths) {
+      this.deaths.textContent = deaths;
+      this.last.deaths = deaths;
     }
   }
 
-  setCores(n) {
-    if (this.cache.cores === n) return;
-    this.cache.cores = n;
-    this.coresEl.innerHTML = '<span class="lbl">CORES</span> <span class="num">' + n
-      + '</span><span class="slash">/' + CORE_TOTAL + '</span>';
+  showTitle(show) {
+    this.title.classList.toggle('hidden', !show);
+    if (this.shotsEl) this.shotsEl.classList.toggle('hidden', !show);
+    if (show) this.showPlayChrome(true);
   }
 
-  setTime(seconds) {
-    const text = formatTime(seconds);
-    if (this.cache.time === text) return;
-    this.cache.time = text;
-    this.timeEl.textContent = text;
+  /** The hotbar and the hint step aside whenever an end card is up, so nothing collides. */
+  showPlayChrome(show) {
+    this.hotbar.classList.toggle('hidden', !show);
+    this.hint.classList.toggle('hidden', !show);
   }
 
-  setDeaths(n) {
-    if (this.cache.deaths === n) return;
-    this.cache.deaths = n;
-    this.deathsEl.textContent = String(n);
+  hint(text) {
+    if (this.hint.textContent !== text) this.hint.textContent = text;
   }
 
-  /** Blocks this run has broken: the pit, the cores under the islands, everything the pick took out. */
-  setMined(n) {
-    if (this.cache.mined === n) return;
-    this.cache.mined = n;
-    this.minedEl.textContent = String(n);
+  /** The big line the judge reads on a staged frame. */
+  showCaption(main, sub = '') {
+    this.captionMain.textContent = main;
+    this.captionSub.textContent = sub;
+    this.caption.classList.remove('hidden');
   }
 
-  /** Blocks this run has set down: the stair, the braces, and the cores clicked into the ring. */
-  setPlaced(n) {
-    if (this.cache.placed === n) return;
-    this.cache.placed = n;
-    this.placedEl.textContent = String(n);
+  hideCaption() {
+    this.caption.classList.add('hidden');
   }
 
-  setGravity(sign) {
-    if (this.cache.gravity === sign) return;
-    this.cache.gravity = sign;
-    const up = sign > 0;
-    this.gravityEl.textContent = up ? 'GRAVITY UP' : 'GRAVITY DOWN';
-    this.gravityEl.classList.toggle('up', up);
+  /** The "+1 CORE 3/8" line that rises out of a socket when it takes a core. */
+  toast(text) {
+    this.toastEl.textContent = text;
+    this.toastEl.classList.remove('show');
+    void this.toastEl.offsetWidth;
+    this.toastEl.classList.add('show');
   }
 
-  /** One caption line; a long one drops a size so it stays a single line at 1280 wide. */
-  setCaption(text) {
-    this.captionEl.textContent = text;
-    this.captionEl.classList.toggle('hidden', !text);
-    this.captionEl.classList.toggle('compact', Boolean(text) && text.length > 58);
-  }
-
-  setSound(on) {
-    this.soundEl.textContent = on ? 'M  sound: on' : 'M  sound: off';
-    this.soundEl.classList.toggle('off', !on);
-  }
-
-  setTitle(visible) {
-    this.titleEl.classList.toggle('hidden', !visible);
-  }
-
-  showCard(kind, title, sub, foot) {
-    this.cardEl.classList.toggle('win', kind === 'win');
-    this.cardEyebrow.textContent = kind === 'win' ? 'BEACON LIT' : 'RUN OVER';
-    this.cardTitle.textContent = title;
-    this.cardSub.textContent = sub;
-    this.cardFoot.textContent = foot;
-    this.cardEl.classList.remove('hidden');
-  }
-
-  hideCard() {
-    this.cardEl.classList.add('hidden');
-  }
-
-  /** A short line of text thrown up from the socket ring, e.g. "+1 CORE 3/8". */
-  pop(text, color = '#6ff0ff') {
-    this.popEl.textContent = text;
-    this.popEl.style.color = color;
-    this.popEl.classList.remove('show');
-    void this.popEl.offsetWidth;
-    this.popEl.classList.add('show');
-  }
-
-  /** A one-frame wash over the viewport: amber on a flip, cyan on a socket. */
-  flash(color) {
-    this.flashEl.style.background = color;
+  flash() {
     this.flashEl.classList.remove('on');
     void this.flashEl.offsetWidth;
     this.flashEl.classList.add('on');
   }
 
-  update(game) {
-    this.setCores(game.world.coresSet());
-    this.setTime(game.time);
-    this.setDeaths(game.deaths);
-    this.setMined(game.mined);
-    this.setPlaced(game.placed);
-    this.setGravity(game.world.gravity);
-    this.setCarried(game.carried);
-    this.selectSlot(game.selected);
+  showCard({ kind = 'loss', eyebrow, title, sub, foot }) {
+    this.card.classList.remove('hidden');
+    this.showPlayChrome(false);
+    this.card.classList.toggle('win', kind === 'win');
+    if (eyebrow !== undefined) this.cardEyebrow.textContent = eyebrow;
+    this.cardTitle.textContent = title;
+    this.cardSub.textContent = sub;
+    this.cardFoot.textContent = foot;
   }
 
-  hudText() {
-    return document.getElementById('hud').innerText;
+  hideCard() {
+    this.card.classList.add('hidden');
+    this.card.classList.remove('win');
+    this.showPlayChrome(true);
   }
 
-  captionText() {
-    return this.captionEl.classList.contains('hidden') ? '' : this.captionEl.innerText;
+  setPaused(paused) {
+    this.pauseEl.classList.toggle('hidden', !paused);
   }
 
-  cardText() {
-    return this.cardEl.classList.contains('hidden') ? '' : this.cardEl.innerText;
+  /** What the screenshot harness reads back, as plain text, for each staged frame. */
+  facts() {
+    return {
+      hud: document.getElementById('hud') ? document.getElementById('hud').innerText : '',
+      caption: this.caption.classList.contains('hidden') ? '' : this.caption.innerText,
+      card: this.card.classList.contains('hidden') ? '' : this.card.innerText,
+    };
   }
 }

@@ -1,327 +1,336 @@
-// world.js — the world: five seeded sky islands, the sparse block store, mining and placing, the support
-// test behind a gravity flip, the beacon's eight sockets and the eight cores hanging under the islands.
-// A cell (x, y, z) is the unit cube from (x, y, z) to (x + 1, y + 1, z + 1), and gravity is a sign:
-// -1 pulls down, +1 pulls up. A flip drops every block that no chain of blocks reaches an anchor.
-// Anchors are island rock, brace blocks and the beacon: everything a player adds falls unless a brace holds it.
-// v4 pass: untouched rulebook. `mine()` is what the HUD's MINED tally counts, and the staged pit is cut with
-// it too, so the crater in shot 2 is a hole this file really made rather than a painted dent.
+// world.js — the voxel sky itself: five seeded islands, the beacon dais with its eight empty sockets, and
+// eight cores hanging under the rock. Holds the sparse cell map, mining and placing (and the MINED and
+// PLACED counters that come only from those two acts), the support flood-fill that decides what a gravity
+// flip tears loose, the falling-block simulation, and the win condition. Pure data: no three.js, no DOM.
 
-import {
-  AIR, BEACON, CRYSTAL, DIRT, GRASS, LIT, SAND, SOCKET, STONE, isAnchor, isSolid,
-} from './blocks.js';
-import {
-  CORE_TOTAL, FALL_ACCEL, FALL_MAX, FALL_SPEED, SOCKET_RING, VOID,
-} from './config.js';
-import { cellKey, hash3, splitKey } from './math.js';
-import { mulberry32 } from './rng.js';
+import { CONFIG, ISLANDS, CORE_SPOTS, SHRINE } from './config.js';
+import { makeRng } from './rng.js';
+import { cellKey, parseKey, clamp } from './math.js';
+import { AIR, TURF, DIRT, STONE, SAND, MOSS, CORE, BEACON, SOCKET, SOCKET_LIT, LAMP, BLOCKS } from './blocks.js';
 
-/**
- * The five islands, biggest first. `radii` are the horizontal radii of the layers stacked downward, so an
- * island is a stepped cone with a flat top: wide moss deck, loam shelf, slate underside, and one hanging rim.
- */
-const ISLAND_PLAN = [
-  { cx: 0, cy: 0, cz: 0, radii: [11, 10, 8, 5, 2], top: 'moss', cores: 4 },
-  { cx: -22, cy: 8, cz: -18, radii: [6, 5, 3], top: 'moss', cores: 2 },
-  { cx: 17, cy: 9, cz: -7, radii: [5, 4, 2], top: 'dust', cores: 1 },
-  { cx: -7, cy: -10, cz: 16, radii: [6, 4, 2], top: 'moss', cores: 1 },
-  { cx: 27, cy: 16, cz: -24, radii: [3, 2], top: 'dust', cores: 0 },
+const ALL_SIDES = [
+  [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1],
+];
+const FLAT_SIDES = [
+  [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1],
 ];
 
 export class World {
-  constructor(seed) {
-    this.seed = seed;
+  constructor(seed = 7) {
+    this.seed = Number(seed) >>> 0;
     this.cells = new Map();
-    this.structural = new Set();
     this.falling = [];
-    this.cores = new Map();
+    this.cores = [];
     this.sockets = [];
-    this.beaconCells = [];
-    this.islands = [];
-    this.gravity = -1;
-    this.revision = 0;
-    this.build();
-    this.revision += 1;
-  }
-
-  // ---------------------------------------------------------------- the store
-
-  get(x, y, z) {
-    return this.cells.get(cellKey(x, y, z)) ?? AIR;
-  }
-
-  solid(x, y, z) {
-    return isSolid(this.get(x, y, z));
-  }
-
-  set(x, y, z, type, structural = false) {
-    const key = cellKey(x, y, z);
-    if (type === AIR) this.cells.delete(key);
-    else this.cells.set(key, type);
-    if (structural) this.structural.add(key);
-    this.revision += 1;
-  }
-
-  /** March from the eye until a solid cell is hit: returns it, its type and the empty cell just before it. */
-  raycast(origin, dir, reach) {
-    let before = null;
-    for (let t = 0; t <= reach; t += 0.06) {
-      const x = Math.floor(origin.x + dir.x * t);
-      const y = Math.floor(origin.y + dir.y * t);
-      const z = Math.floor(origin.z + dir.z * t);
-      if (before && before.x === x && before.y === y && before.z === z) continue;
-      if (this.solid(x, y, z)) return { x, y, z, type: this.get(x, y, z), before };
-      before = { x, y, z };
-    }
-    return null;
-  }
-
-  // ---------------------------------------------------------------- the hands
-
-  /** Take one cell out. Cores come out with `core: true`; the obelisk, sockets and lit blocks are protected. */
-  mine(x, y, z) {
-    const type = this.get(x, y, z);
-    if (!isSolid(type)) return null;
-    if (type === BEACON || type === SOCKET || type === LIT) return null;
-    const key = cellKey(x, y, z);
-    const core = this.cores.delete(key);
-    if (type === CRYSTAL && !core) return null;
-    this.cells.delete(key);
-    this.structural.delete(key);
-    this.revision += 1;
-    return { type, core };
-  }
-
-  place(x, y, z, type) {
-    if (type === AIR || type === SOCKET || type === BEACON || type === LIT) return false;
-    if (this.get(x, y, z) !== AIR) return false;
-    this.cells.set(cellKey(x, y, z), type);
-    this.revision += 1;
-    return true;
-  }
-
-  // ---------------------------------------------------------------- the goal
-
-  socketIndexAt(x, y, z) {
-    return this.sockets.findIndex((s) => s.x === x && s.y === y && s.z === z);
-  }
-
-  coresSet() {
-    let n = 0;
-    for (const s of this.sockets) if (s.filled) n += 1;
-    return n;
-  }
-
-  /** Set a carried core into an empty socket: the pedestal turns to amber light, and 8/8 lights the obelisk. */
-  fillSocket(index) {
-    const socket = this.sockets[index];
-    if (!socket || socket.filled) return false;
-    socket.filled = true;
-    this.cells.set(cellKey(socket.x, socket.y, socket.z), LIT);
-    this.revision += 1;
-    if (this.coresSet() >= this.sockets.length) this.lightBeacon();
-    return true;
-  }
-
-  lightBeacon() {
-    for (const [x, y, z] of this.beaconCells) this.cells.set(cellKey(x, y, z), LIT);
-    this.revision += 1;
-  }
-
-  // ---------------------------------------------------------------- the twist
-
-  /**
-   * Which cells nothing holds. A cell is braced when island rock, a brace or the beacon is, and when the cell
-   * it rests against is: with the pull down a block rests on the cell below it, with the pull up on the cell
-   * above. Everything else has let go.
-   */
-  looseCells() {
-    const braced = new Set();
-    const stack = [];
-    for (const key of this.structural) {
-      if (!this.cells.has(key)) continue;
-      braced.add(key);
-      stack.push(key);
-    }
-    for (const [key, type] of this.cells) {
-      if (isAnchor(type) && !braced.has(key)) {
-        braced.add(key);
-        stack.push(key);
-      }
-    }
-    while (stack.length > 0) {
-      const [x, y, z] = splitKey(stack.pop());
-      const rest = cellKey(x, y - this.gravity, z);
-      if (this.cells.has(rest) && !braced.has(rest)) {
-        braced.add(rest);
-        stack.push(rest);
-      }
-    }
-    const loose = [];
-    for (const [key, type] of this.cells) {
-      if (braced.has(key)) continue;
-      if (isAnchor(type) || type === CRYSTAL) continue;
-      loose.push([key, type]);
-    }
-    return loose;
-  }
-
-  /** Reverse the pull and let go of everything unbraced. Returns how many blocks came away. */
-  flip() {
-    this.gravity = -this.gravity;
-    let dropped = 0;
-    for (const [key, type] of this.looseCells()) {
-      if (this.falling.length >= FALL_MAX) break;
-      const [x, y, z] = splitKey(key);
-      this.cells.delete(key);
-      this.structural.delete(key);
-      this.falling.push({ x, y, z, type, off: 0, vel: 0, landed: false, dead: false });
-      dropped += 1;
-    }
-    this.revision += 1;
-    return dropped;
-  }
-
-  /** Move the debris along the current pull and settle it on the first solid cell it meets. */
-  stepFalling(dt) {
-    if (this.falling.length === 0) return;
-    const pull = this.gravity;
-    for (const f of this.falling) {
-      f.vel = Math.min(f.vel + FALL_ACCEL * dt, FALL_SPEED);
-      f.off += f.vel * dt;
-      let guard = 0;
-      while (f.off >= 1 && guard < 12) {
-        guard += 1;
-        const next = f.y + pull;
-        if (this.solid(f.x, next, f.z)) {
-          f.off = 0;
-          f.landed = true;
-          break;
-        }
-        f.y = next;
-        f.off -= 1;
-      }
-      if (f.y < VOID.low - 12 || f.y > VOID.high + 12) f.dead = true;
-    }
-    const keep = [];
-    for (const f of this.falling) {
-      if (f.dead) continue;
-      if (f.landed) {
-        if (this.get(f.x, f.y, f.z) === AIR) this.cells.set(cellKey(f.x, f.y, f.z), f.type);
-        continue;
-      }
-      keep.push(f);
-    }
-    this.falling = keep;
-    this.revision += 1;
+    this.gravity = -1; // -1 pulls down, +1 pulls up
+    this.mined = 0;
+    this.placed = 0;
+    this.carried = 0;
+    this.lit = 0;
+    this.total = 0;
+    this.generate();
   }
 
   // ---------------------------------------------------------------- generation
 
-  build() {
-    const rng = mulberry32(this.seed);
-    for (const plan of ISLAND_PLAN) this.buildIsland(plan, rng);
-    this.buildBeacon();
+  generate() {
+    const rng = makeRng(this.seed);
+    for (const island of ISLANDS) this.growIsland(island, rng);
+    this.scatterRocks();
+    this.buildShrine();
     this.hangCores();
+    this.total = this.cells.size;
   }
 
-  /** A disc per layer, narrower as it goes down; the top layer takes the island's surface block. */
-  buildIsland(plan, rng) {
-    const { cx, cy, cz, radii, top } = plan;
-    this.islands.push(plan);
-    for (let layer = 0; layer < radii.length; layer += 1) {
-      const r = radii[layer];
-      const y = cy - layer;
-      for (let dx = -r; dx <= r; dx += 1) {
-        for (let dz = -r; dz <= r; dz += 1) {
-          if (dx * dx + dz * dz > r * r + r * 0.4) continue;
-          const wx = cx + dx;
-          const wz = cz + dz;
-          const rim = Math.hypot(dx, dz) > r - 1.3;
-          let type = STONE;
-          if (layer === 0) {
-            if (rim) type = SAND;
-            else if (top === 'dust') type = SAND;
-            else if (hash3(wx, 31, wz) > 0.93) type = DIRT;
-            else type = GRASS;
-          } else if (layer === 1) {
-            type = top === 'moss' ? DIRT : SAND;
-          } else if (hash3(wx, layer, wz) > 0.84) {
-            type = rng() > 0.55 ? SAND : DIRT;
-          }
-          this.set(wx, y, wz, type, true);
+  growIsland(island, rng) {
+    const r = Math.ceil(island.radius);
+    const bottom = island.top - island.thick + 1;
+    for (let y = bottom; y <= island.top; y++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dz = -r; dz <= r; dz++) {
+          const angle = Math.atan2(dz, dx);
+          const wobble = 1 + 0.055 * Math.sin(angle * 3 + island.x * 0.21) + 0.035 * Math.sin(angle * 7 + island.z * 0.13);
+          const dist = Math.hypot(dx, dz);
+          if (dist > island.radius * wobble) continue;
+          if (dist > 1.6 && rng.chance(0.015)) continue; // a few hollows so the rim is not a perfect disc
+          const top = y === island.top;
+          let type;
+          if (top) type = dist > island.radius * 0.68 && rng.chance(0.45) ? SAND : TURF;
+          else if (y === bottom) type = rng.chance(0.22) ? MOSS : STONE;
+          else type = rng.chance(0.30) ? STONE : DIRT;
+          // The keel: a small braced root at the centre of the lowest layer holds the island up through
+          // every flip. Everything else has to reach a brace to survive one.
+          const anchor = y === bottom && dist < 2.3;
+          this.put(island.x + dx, y, island.z + dz, type, anchor);
         }
       }
     }
   }
 
-  /** The dais, the eight socket pedestals in a ring, and the four-block obelisk every core lights. */
-  buildBeacon() {
-    const y = 1;
-    for (let dx = -2; dx <= 2; dx += 1) {
-      for (let dz = -2; dz <= 2; dz += 1) this.set(dx, y, dz, STONE, true);
-    }
-    for (const [dx, dz] of SOCKET_RING) {
-      this.set(dx, y + 1, dz, SOCKET, true);
-      this.sockets.push({ x: dx, y: y + 1, z: dz, filled: false });
-    }
-    for (let by = 1; by <= 4; by += 1) {
-      this.set(0, by, 0, BEACON, true);
-      this.beaconCells.push([0, by, 0]);
+  /** A few boulders on the main island's back: relief in the silhouette and something to walk around. */
+  scatterRocks() {
+    const rocks = [
+      { x: -10, z: 3, h: 2 },
+      { x: 9, z: 4, h: 1 },
+      { x: -6, z: -8, h: 2 },
+      { x: 8, z: -7, h: 1 },
+      { x: -3, z: -10, h: 2 },
+      { x: 5, z: -9, h: 1 },
+    ];
+    for (const rock of rocks) {
+      for (let i = 0; i <= rock.h; i++) {
+        const type = i === rock.h ? MOSS : STONE;
+        if (!this.cells.has(cellKey(rock.x, 9 + i, rock.z))) this.put(rock.x, 9 + i, rock.z, type, true);
+      }
+      this.put(rock.x + 1, 9, rock.z, STONE, true);
+      this.put(rock.x, 9, rock.z + 1, SAND, true);
     }
   }
 
-  islandAt(x, y, z) {
-    let best = -1;
-    let bestD = Infinity;
-    for (let i = 0; i < this.islands.length; i += 1) {
-      const isl = this.islands[i];
-      const d = Math.hypot(x - isl.cx, z - isl.cz);
-      if (d > isl.radii[0] + 2.5) continue;
-      if (y > isl.cy + 2 || y < isl.cy - isl.radii.length - 2) continue;
-      if (d < bestD) {
-        bestD = d;
-        best = i;
+  buildShrine() {
+    const y = SHRINE.y;
+    const r = Math.ceil(SHRINE.radius);
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dz = -r; dz <= r; dz++) {
+        if (Math.hypot(dx, dz) > SHRINE.radius) continue;
+        this.put(dx, y, dz, STONE, false);
       }
     }
-    return best;
+    // Eight sockets in a ring, dark and empty until a core is clicked into one.
+    for (let i = 0; i < CONFIG.coresToWin; i++) {
+      const a = (i / CONFIG.coresToWin) * Math.PI * 2;
+      const sx = Math.round(Math.cos(a) * SHRINE.socketRadius);
+      const sz = Math.round(Math.sin(a) * SHRINE.socketRadius);
+      this.put(sx, y, sz, SOCKET, true);
+      this.sockets.push({ x: sx, y, z: sz, lit: false });
+    }
+    // The beacon: a short plinth and a six-block obelisk that the beam leaves from.
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        if (dx === 0 && dz === 0) continue;
+        if (Math.abs(dx) + Math.abs(dz) > 1) continue;
+        this.put(dx, y, dz, BEACON, true);
+      }
+    }
+    for (let i = 0; i < SHRINE.beaconHeight; i++) this.put(0, y + i, 0, BEACON, true);
+    // A warm lamp crowns the obelisk; the beam leaves from its top face once the eighth socket is filled.
+    this.put(0, y + SHRINE.beaconHeight, 0, LAMP, true);
   }
 
-  /** Hang the cores from the undersides: cells of island rock with open sky below, spread around the rim. */
+  /**
+   * Eight cores set into the rims of the islands, one block proud of the rock at surface height: a player
+   * walking to the edge can see the cyan and mine it without a flip. Each one is anchored, so a flip never
+   * steals the thing you are trying to collect.
+   */
   hangCores() {
-    const underside = this.islands.map(() => []);
-    for (const key of this.structural) {
-      const [x, y, z] = splitKey(key);
-      if (this.get(x, y - 1, z) !== AIR) continue;
-      const isl = this.islandAt(x, y, z);
-      if (isl < 0) continue;
-      const plan = this.islands[isl];
-      underside[isl].push({ x, y, z, a: Math.atan2(z - plan.cz, x - plan.cx) });
+    for (const spot of CORE_SPOTS) {
+      const island = ISLANDS[spot.island];
+      const y = island.top;
+      const dirX = Math.cos(spot.angle);
+      const dirZ = Math.sin(spot.angle);
+      let edge = 0;
+      for (let d = 1; d <= island.radius + 2; d += 0.34) {
+        const cx = Math.round(island.x + dirX * d);
+        const cz = Math.round(island.z + dirZ * d);
+        if (this.solid(cx, y, cz)) edge = d;
+      }
+      let x = Math.round(island.x + dirX * (edge + 1.6));
+      let z = Math.round(island.z + dirZ * (edge + 1.6));
+      for (let push = 0; push < 4 && this.solid(x, y, z); push++) {
+        x = Math.round(island.x + dirX * (edge + 1.6 + push + 1));
+        z = Math.round(island.z + dirZ * (edge + 1.6 + push + 1));
+      }
+      this.put(x, y, z, CORE, true);
+      this.cores.push({ x, y, z, taken: false });
     }
-    let placed = 0;
-    const hang = (spot) => {
-      const cy = spot.y - 1;
-      if (this.get(spot.x, cy, spot.z) !== AIR) return false;
-      this.set(spot.x, cy, spot.z, CRYSTAL, true);
-      this.cores.set(cellKey(spot.x, cy, spot.z), { x: spot.x, y: cy, z: spot.z });
-      placed += 1;
-      return true;
+  }
+
+  // ---------------------------------------------------------------- cells
+
+  put(x, y, z, type, anchor = false) {
+    if (type === AIR) {
+      this.cells.delete(cellKey(x, y, z));
+      return;
+    }
+    this.cells.set(cellKey(x, y, z), { type, anchor, x, y, z });
+  }
+
+  at(x, y, z) {
+    const cell = this.cells.get(cellKey(x, y, z));
+    return cell ? cell.type : AIR;
+  }
+
+  cell(x, y, z) {
+    return this.cells.get(cellKey(x, y, z)) || null;
+  }
+
+  solid(x, y, z) {
+    return this.cells.has(cellKey(x, y, z));
+  }
+
+  get beaconTop() {
+    return SHRINE.y + SHRINE.beaconHeight + 1;
+  }
+
+  // ---------------------------------------------------------------- mining and placing
+
+  /** Break one cell. Cores come loose and are counted as carried; bedrock types refuse the pick. */
+  mine(x, y, z) {
+    const key = cellKey(x, y, z);
+    const cell = this.cells.get(key);
+    if (!cell) return null;
+    const def = BLOCKS[cell.type];
+    if (!def || !def.mineable) return { type: cell.type, refused: true };
+    this.cells.delete(key);
+    this.mined += 1;
+    let tookCore = false;
+    if (cell.type === CORE) {
+      const core = this.cores.find((c) => !c.taken && c.x === x && c.y === y && c.z === z);
+      if (core) core.taken = true;
+      this.carried += 1;
+      tookCore = true;
+    }
+    return { type: cell.type, core: tookCore };
+  }
+
+  /** Set one block from the hotbar. Refuses occupied cells. */
+  place(x, y, z, type) {
+    if (type === AIR || this.cells.has(cellKey(x, y, z))) return false;
+    this.put(x, y, z, type, false);
+    this.placed += 1;
+    return true;
+  }
+
+  /** The empty socket at a cell, if any. */
+  socketAt(x, y, z) {
+    return this.sockets.find((s) => !s.lit && s.x === x && s.y === y && s.z === z) || null;
+  }
+
+  /** Click a carried core into a socket. Returns how many sockets are lit now, or -1 if refused. */
+  setSocket(x, y, z) {
+    const socket = this.socketAt(x, y, z);
+    if (!socket || this.carried <= 0) return -1;
+    socket.lit = true;
+    this.carried -= 1;
+    this.lit += 1;
+    this.put(x, y, z, SOCKET_LIT, true);
+    return this.lit;
+  }
+
+  get won() {
+    return this.lit >= CONFIG.coresToWin;
+  }
+
+  // ---------------------------------------------------------------- the flip
+
+  /**
+   * Every cell a brace can reach is held; the rest is loose. Support flows sideways and against gravity
+   * from ordinary blocks, and in all six directions from an anchor (the island keel, a brace, the beacon
+   * or a socket). That single rule is the whole twist: brace your build or watch it leave.
+   */
+  supportSet() {
+    const held = new Set();
+    const queue = [];
+    for (const [key, cell] of this.cells) {
+      if (!cell.anchor) continue;
+      held.add(key);
+      queue.push(key);
+    }
+    for (let head = 0; head < queue.length; head++) {
+      const key = queue[head];
+      const cell = this.cells.get(key);
+      if (!cell) continue;
+      const dirs = cell.anchor ? ALL_SIDES : [[0, -this.gravity, 0], ...FLAT_SIDES];
+      const { x, y, z } = parseKey(key);
+      for (const [dx, dy, dz] of dirs) {
+        const next = cellKey(x + dx, y + dy, z + dz);
+        if (held.has(next)) continue;
+        if (!this.cells.has(next)) continue;
+        held.add(next);
+        queue.push(next);
+      }
+    }
+    return held;
+  }
+
+  /** Flip the pull: every block that no brace holds becomes a falling body. Returns the count. */
+  flip() {
+    this.gravity = -this.gravity;
+    const held = this.supportSet();
+    const loose = [];
+    for (const [key, cell] of this.cells) {
+      if (held.has(key)) continue;
+      if (this.falling.length + loose.length >= CONFIG.maxFalling) break;
+      loose.push(cell);
+    }
+    for (const cell of loose) {
+      this.cells.delete(cellKey(cell.x, cell.y, cell.z));
+      this.falling.push({
+        type: cell.type,
+        px: cell.x + 0.5,
+        py: cell.y + 0.5,
+        pz: cell.z + 0.5,
+        vx: 0,
+        vy: this.gravity * 0.6,
+        vz: 0,
+      });
+    }
+    return loose.length;
+  }
+
+  /** Add a little lateral drift so a loose cluster reads as a scatter, not a lift. */
+  nudgeFalling(index) {
+    const body = this.falling[index];
+    if (!body) return;
+    const a = index * 2.399963;
+    body.vx += Math.cos(a) * 0.55;
+    body.vz += Math.sin(a) * 0.55;
+  }
+
+  /** Move every loose block; a body that meets rock settles back into the grid. */
+  stepFalling(dt) {
+    if (this.falling.length === 0) return;
+    const half = 0.5 - 0.002;
+    const blocked = (px, py, pz) => {
+      const x0 = Math.floor(px - half);
+      const x1 = Math.floor(px + half);
+      const y0 = Math.floor(py - half);
+      const y1 = Math.floor(py + half);
+      const z0 = Math.floor(pz - half);
+      const z1 = Math.floor(pz + half);
+      for (let x = x0; x <= x1; x++) {
+        for (let y = y0; y <= y1; y++) {
+          for (let z = z0; z <= z1; z++) if (this.cells.has(cellKey(x, y, z))) return true;
+        }
+      }
+      return false;
     };
-    for (let i = 0; i < this.islands.length && placed < CORE_TOTAL; i += 1) {
-      const want = this.islands[i].cores;
-      if (!want) continue;
-      const spots = underside[i].sort((a, b) => a.a - b.a);
-      if (spots.length === 0) continue;
-      for (let n = 0; n < want && placed < CORE_TOTAL; n += 1) {
-        const at = Math.floor(((n + 0.5) * spots.length) / want) % spots.length;
-        hang(spots[at]);
+
+    const alive = [];
+    for (const body of this.falling) {
+      body.vy += this.gravity * CONFIG.gravity * 0.9 * dt;
+      body.vy = clamp(body.vy, -CONFIG.terminal, CONFIG.terminal);
+      const dx = body.vx * dt;
+      const dy = body.vy * dt;
+      const dz = body.vz * dt;
+      const nx = body.px + dx;
+      if (!blocked(nx, body.py, body.pz)) body.px = nx; else body.vx = 0;
+      const nz = body.pz + dz;
+      if (!blocked(body.px, body.py, nz)) body.pz = nz; else body.vz = 0;
+      const ny = body.py + dy;
+      if (blocked(body.px, ny, body.pz)) {
+        // Settle into the cell we are still standing in, when it is free.
+        const cx = Math.floor(body.px);
+        const cy = Math.floor(body.py);
+        const cz = Math.floor(body.pz);
+        if (!this.cells.has(cellKey(cx, cy, cz))) this.put(cx, cy, cz, body.type, false);
+        body.vy = 0;
+        continue;
       }
+      body.py = ny;
+      if (body.py < CONFIG.voidY || body.py > CONFIG.skyCeiling) continue;
+      alive.push(body);
     }
-    if (placed < CORE_TOTAL) {
-      const rest = underside.flatMap((list) => list).sort((a, b) => b.y - a.y);
-      for (const spot of rest) {
-        if (placed >= CORE_TOTAL) break;
-        hang(spot);
-      }
-    }
+    this.falling = alive;
   }
 }

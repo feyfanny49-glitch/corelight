@@ -1,35 +1,88 @@
-// config.js — the rulebook: fixed step, island sizes, the walker's body, two-way gravity, reach and the void.
-// CORELIGHT is a first-person voxel sandbox on five islands that float above an endless drop.
-// The twist is F: it reverses the pull, and every block no brace holds onto lets go the new way.
-// Every number the world, the walker, the camera and the overlay use sits here, so one edit retunes the whole build.
-// Nothing in this file runs on its own; it is the single place the game's tuning is written down.
-// v4 pass: no tuning moved. The stat column gained MINED and PLACED, and both are counts, not constants.
+// config.js — every number that decides how CORELIGHT feels, in one place: the pull of gravity, the
+// player's size and reach, the pace of the fixed simulation step, the island layout, and the dusk palette
+// the renderer and the HUD both draw from. No DOM and no three.js here, so a shot can tune the game in
+// Node-free isolation and every other module can read the same truth.
 
-export const STEP = 1 / 60;              // the simulation's fixed step, in seconds
-export const MAX_FRAME = 0.1;            // a long frame is cut here so a tab switch cannot teleport the walker
-export const DEFAULT_SEED = 7;
-export const VIEW = { width: 1280, height: 800 };
+export const CONFIG = {
+  // simulation
+  fixedStep: 1 / 60,
+  maxFrame: 0.1,
 
-// The walker. Units are blocks; the eye sits near the top of the 1.72-block body.
-export const WALK = 5.2;
-export const AIR_WALK = 6.4;
-export const JUMP = 8.2;
-export const GRAVITY = 21;
-export const TERMINAL = 27;
-export const PLAYER = { width: 0.62, height: 1.72, eye: 1.54 };
+  // the pull. Larger numbers make the flip feel like a slingshot.
+  gravity: 27,
+  terminal: 34,
+  moveSpeed: 6.4,
+  airControl: 0.72,
+  jumpSpeed: 9.2,
+  groundFriction: 0.62,
+  airFriction: 0.92,
 
-// The hands. A ray march, not a three.js raycaster: the world is a sparse map of unit cells.
-export const REACH = 6.4;
-export const RAY_STEP = 0.06;
+  // the body
+  playerWidth: 0.62,
+  playerHeight: 1.72,
+  eyeHeight: 1.58,
+  subStep: 0.045,
 
-// The goal.
-export const CORE_TOTAL = 8;
-export const SOCKET_RING = [
-  [0, -2], [2, -2], [2, 0], [2, 2], [0, 2], [-2, 2], [-2, 0], [-2, -2],
+  // the pick
+  reach: 7.2,
+  rayStep: 0.055,
+
+  // the sky
+  coresToWin: 8,
+  voidY: -56,
+  skyCeiling: 156,
+  deathDepth: 46,
+  maxFalling: 260,
+
+  // camera
+  fov: 58,
+  near: 0.08,
+  far: 520,
+};
+
+// Senja palette: indigo sky, amber horizon, cool stone and one cyan that means "core".
+export const PALETTE = {
+  skyTop: 0x06091a,
+  skyMid: 0x2a2350,
+  skyHorizon: 0xef8550,
+  sun: 0xffd2a0,
+  fog: 0x2a2340,
+  core: 0x7df1ff,
+  coreDeep: 0x2a9fc6,
+  socket: 0xffbf74,
+  beam: 0xbfefff,
+  star: 0xdbe6ff,
+  ambient: 0x9fb0d8,
+};
+
+// The five islands, in world units. `top` is the highest solid layer, `thick` how many layers it has.
+// The first one is the beacon island; the rest hang at different heights so the sky reads as a place.
+export const ISLANDS = [
+  { x: 0, z: 0, top: 8, thick: 2, radius: 12.4, main: true },
+  { x: 31, z: 10, top: 14, thick: 2, radius: 7.2 },
+  { x: -29, z: 17, top: 20, thick: 2, radius: 8.2 },
+  { x: 13, z: -31, top: 26, thick: 2, radius: 7.0 },
+  { x: -23, z: -27, top: 31, thick: 2, radius: 6.2 },
 ];
 
-// Blocks torn loose by a flip, and how far out of the world a run may drift before it ends.
-export const FALL_ACCEL = 30;
-export const FALL_SPEED = 34;
-export const FALL_MAX = 260;
-export const VOID = { low: -56, high: 82, side: 112 };
+// Where the eight cores wait: under an island, one layer below its lowest solid layer.
+export const CORE_SPOTS = [
+  { island: 0, angle: 0.55, radius: 0.62 },
+  { island: 0, angle: 3.5, radius: 0.66 },
+  { island: 1, angle: 1.1, radius: 0.55 },
+  { island: 1, angle: 4.3, radius: 0.6 },
+  { island: 2, angle: 0.2, radius: 0.58 },
+  { island: 2, angle: 2.9, radius: 0.62 },
+  { island: 3, angle: 5.4, radius: 0.5 },
+  { island: 4, angle: 1.9, radius: 0.54 },
+];
+
+// The dais on the main island: a stone drum with the beacon at its centre and eight sockets in a ring.
+export const SHRINE = {
+  y: 9,
+  radius: 5.4,
+  beaconHeight: 6,
+  socketRadius: 3.6,
+};
+
+export const FOG = { near: 52, far: 240 };
