@@ -1,9 +1,7 @@
-// player.js — the walker: a box that moves, jumps and falls under the world's two-way gravity.
-// CORELIGHT is a first-person voxel sandbox on floating sky islands.
-// The twist: F flips gravity, and every flip drops each block that nothing braces, so the islands rearrange under you.
-// The goal: mine the eight sky-cores and set them in the beacon's eight sockets to light it.
-// This file keeps the body out of the blocks it walks into and turns the camera angles into movement.
-// Jumping always pushes against the current gravity, so the same keys work while walking on a ceiling.
+// player.js — the walker: an axis-aligned box that walks, jumps and falls under the world's two-way pull.
+// CORELIGHT is a first-person voxel sandbox, so the body is a 0.62 x 1.72 box against unit cells.
+// Jumping always pushes against the current pull, so the same keys work standing on an island's underside.
+// This file keeps the body out of the blocks and turns yaw/pitch into a walking direction; nothing else.
 
 import { AIR_WALK, GRAVITY, JUMP, PLAYER, TERMINAL, WALK } from './config.js';
 import { clamp } from './math.js';
@@ -13,8 +11,8 @@ export class Player {
     this.world = world;
     this.pos = { x: 0, y: 0, z: 0 };
     this.vel = { x: 0, y: 0, z: 0 };
-    this.yaw = 0.78;
-    this.pitch = -0.1;
+    this.yaw = 0;
+    this.pitch = 0;
     this.grounded = false;
     this.coyote = 0;
     this.bob = 0;
@@ -22,20 +20,20 @@ export class Player {
   }
 
   reset() {
-    this.pos = { x: -5.5, y: 1.01, z: 7.2 };
+    this.pos = { x: -5.5, y: 1.02, z: 6.8 };
     this.vel = { x: 0, y: 0, z: 0 };
-    this.yaw = 0.72;
-    this.pitch = -0.12;
+    this.yaw = -0.66;
+    this.pitch = -0.05;
     this.grounded = false;
     this.coyote = 0;
     this.bob = 0;
   }
 
-  eyePosition() {
+  eye() {
     return { x: this.pos.x, y: this.pos.y + PLAYER.eye, z: this.pos.z };
   }
 
-  /** Does the box at this position touch any solid block? */
+  /** Does the body at this position touch a solid cell? */
   collides(x, y, z) {
     const h = PLAYER.width / 2 - 0.002;
     const x0 = Math.floor(x - h);
@@ -55,7 +53,7 @@ export class Player {
   }
 
   move(dt, input) {
-    const g = this.world.gravity;
+    const pull = this.world.gravity;
     const sin = Math.sin(this.yaw);
     const cos = Math.cos(this.yaw);
     let wx = -sin * input.forward + cos * input.strafe;
@@ -66,19 +64,19 @@ export class Player {
       wz /= len;
     }
     const speed = this.grounded ? WALK : AIR_WALK;
-    const grip = this.grounded ? 16 : 4.5;
+    const grip = this.grounded ? 17 : 6;
     const blend = Math.min(1, grip * dt);
     this.vel.x += (wx * speed - this.vel.x) * blend;
     this.vel.z += (wz * speed - this.vel.z) * blend;
 
     this.coyote = this.grounded ? 0.12 : Math.max(0, this.coyote - dt);
     if (input.jump && this.coyote > 0) {
-      this.vel.y = -g * JUMP;
+      this.vel.y = -pull * JUMP;
       this.coyote = 0;
       this.grounded = false;
     }
 
-    this.vel.y = clamp(this.vel.y + GRAVITY * g * dt, -TERMINAL, TERMINAL);
+    this.vel.y = clamp(this.vel.y + GRAVITY * pull * dt, -TERMINAL, TERMINAL);
 
     const dx = this.vel.x * dt;
     this.pos.x += dx;
@@ -93,8 +91,9 @@ export class Player {
       this.vel.z = 0;
     }
 
+    // The vertical move is sliced so a fast fall cannot tunnel through a one-block island.
     const dy = this.vel.y * dt;
-    const slices = Math.max(1, Math.ceil(Math.abs(dy) / 0.35));
+    const slices = Math.max(1, Math.ceil(Math.abs(dy) / 0.32));
     const slice = dy / slices;
     let hitY = false;
     for (let i = 0; i < slices; i += 1) {
@@ -106,10 +105,10 @@ export class Player {
         break;
       }
     }
-    this.grounded = hitY && this.vel.y * g > 0;
+    this.grounded = hitY && this.vel.y * pull > 0;
     if (hitY) this.vel.y = 0;
 
     const moving = Math.hypot(this.vel.x, this.vel.z);
-    this.bob = this.grounded && moving > 0.8 ? this.bob + dt * 9.5 : Math.max(0, this.bob - dt * 6);
+    this.bob = this.grounded && moving > 0.9 ? this.bob + dt * 9 : Math.max(0, this.bob - dt * 6);
   }
 }

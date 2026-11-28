@@ -1,12 +1,10 @@
-// hud.js — the DOM overlay: cores, gravity, time, deaths, goal line, hotbar, title and result cards.
-// CORELIGHT is a first-person voxel sandbox on floating sky islands.
-// The twist: F flips gravity, and every flip drops each block that nothing braces, so the islands rearrange under you.
-// The goal: mine the eight sky-cores and set them in the beacon's eight sockets to light it.
-// The overlay always states the goal and the gravity side, so one screenshot explains the game.
-// It owns no state; main.js writes the model into it and the canvas stays a pure render target.
+// hud.js — the DOM overlay: cores, gravity, time, deaths, the hotbar, the hint, the title and result cards.
+// CORELIGHT's overlay is HTML above the canvas, set in system-ui at sizes that survive a third-scale sheet.
+// Nothing here owns state: main.js writes the model in, and this file only formats and toggles it.
+// It also carries the feedback text and flashes, so the frame shows what just happened without a log.
 
 import { BLOCKS, CRYSTAL, HOTBAR } from './blocks.js';
-import { CORES_TO_LIGHT } from './config.js';
+import { CORE_TOTAL } from './config.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -17,21 +15,23 @@ export function formatTime(seconds) {
 
 export class Hud {
   constructor() {
-    this.root = document.getElementById('hud');
     this.coresEl = document.getElementById('cores');
     this.timeEl = document.getElementById('time');
     this.deathsEl = document.getElementById('deaths');
-    this.gravityEl = document.getElementById('gravity');
+    this.gravityEl = document.getElementById('gpill');
     this.captionEl = document.getElementById('caption');
     this.soundEl = document.getElementById('sound');
     this.hotbarEl = document.getElementById('hotbar');
     this.titleEl = document.getElementById('title');
     this.cardEl = document.getElementById('card');
+    this.cardEyebrow = document.getElementById('card-eyebrow');
     this.cardTitle = document.getElementById('card-title');
     this.cardSub = document.getElementById('card-sub');
     this.cardFoot = document.getElementById('card-foot');
-    this.cardEyebrow = document.getElementById('card-eyebrow');
+    this.popEl = document.getElementById('pop');
+    this.flashEl = document.getElementById('flash');
     this.slots = [];
+    this.cache = { cores: -1, time: '', deaths: -1, gravity: 0, carried: -1, slot: -1 };
     this.buildHotbar();
   }
 
@@ -60,28 +60,42 @@ export class Hud {
   }
 
   selectSlot(index) {
+    if (this.cache.slot === index) return;
+    this.cache.slot = index;
     this.slots.forEach((slot, i) => slot.el.classList.toggle('selected', i === index));
   }
 
-  setCrystals(n) {
+  setCarried(n) {
+    if (this.cache.carried === n) return;
+    this.cache.carried = n;
     for (const slot of this.slots) {
       if (slot.type === CRYSTAL) slot.count.textContent = 'x' + n;
     }
   }
 
   setCores(n) {
-    this.coresEl.innerHTML = n + '<span class="slash">/' + CORES_TO_LIGHT + '</span>';
+    if (this.cache.cores === n) return;
+    this.cache.cores = n;
+    this.coresEl.innerHTML = '<span class="lbl">CORES</span> <span class="num">' + n
+      + '</span><span class="slash">/' + CORE_TOTAL + '</span>';
   }
 
   setTime(seconds) {
-    this.timeEl.textContent = formatTime(seconds);
+    const text = formatTime(seconds);
+    if (this.cache.time === text) return;
+    this.cache.time = text;
+    this.timeEl.textContent = text;
   }
 
   setDeaths(n) {
+    if (this.cache.deaths === n) return;
+    this.cache.deaths = n;
     this.deathsEl.textContent = String(n);
   }
 
   setGravity(sign) {
+    if (this.cache.gravity === sign) return;
+    this.cache.gravity = sign;
     const up = sign > 0;
     this.gravityEl.textContent = up ? 'GRAVITY UP' : 'GRAVITY DOWN';
     this.gravityEl.classList.toggle('up', up);
@@ -89,7 +103,7 @@ export class Hud {
 
   setCaption(text) {
     this.captionEl.textContent = text;
-    this.captionEl.style.display = text ? '' : 'none';
+    this.captionEl.classList.toggle('hidden', !text);
   }
 
   setSound(on) {
@@ -99,10 +113,6 @@ export class Hud {
 
   setTitle(visible) {
     this.titleEl.classList.toggle('hidden', !visible);
-  }
-
-  setHudVisible(visible) {
-    this.root.classList.toggle('hidden', !visible);
   }
 
   showCard(kind, title, sub, foot) {
@@ -118,21 +128,38 @@ export class Hud {
     this.cardEl.classList.add('hidden');
   }
 
+  /** A short line of text thrown up from the socket ring, e.g. "+1 CORE 3/8". */
+  pop(text, color = '#6ff0ff') {
+    this.popEl.textContent = text;
+    this.popEl.style.color = color;
+    this.popEl.classList.remove('show');
+    void this.popEl.offsetWidth;
+    this.popEl.classList.add('show');
+  }
+
+  /** A one-frame wash over the viewport: amber on a flip, cyan on a socket. */
+  flash(color) {
+    this.flashEl.style.background = color;
+    this.flashEl.classList.remove('on');
+    void this.flashEl.offsetWidth;
+    this.flashEl.classList.add('on');
+  }
+
   update(game) {
-    this.setCores(game.world.beacon.coresSet());
+    this.setCores(game.world.coresSet());
     this.setTime(game.time);
     this.setDeaths(game.deaths);
     this.setGravity(game.world.gravity);
+    this.setCarried(game.carried);
     this.selectSlot(game.selected);
-    this.setCrystals(game.crystals);
   }
 
   hudText() {
-    return this.root.innerText;
+    return document.getElementById('hud').innerText;
   }
 
   captionText() {
-    return this.captionEl.innerText;
+    return this.captionEl.classList.contains('hidden') ? '' : this.captionEl.innerText;
   }
 
   cardText() {

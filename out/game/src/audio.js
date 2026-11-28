@@ -1,23 +1,20 @@
-// audio.js — the sound bank: an oscillator and noise synth built at run time, with no files and no network.
-// CORELIGHT is a first-person voxel sandbox on floating sky islands.
-// The twist: F flips gravity, and every flip drops each block that nothing braces, so the islands rearrange under you.
-// The goal: mine the eight sky-cores and set them in the beacon's eight sockets to light it.
-// Mining, placing, a collected core, a flip, a filled socket, the win and the fall each get one short cue.
-// The context is only created after a gesture, so a staged screenshot never opens an audio device.
+// audio.js — the sound bank: oscillators and filtered noise built at run time, with no files and no network.
+// CORELIGHT gives every action its own short cue: break, place, core taken, gravity flip, socket fill, the
+// beacon's win and the fall. The context is created only after a real gesture, so a staged screenshot never
+// opens an audio device, and the game keeps working with sound off (M).
 
-export class AudioBank {
+export class Sound {
   constructor() {
     this.ctx = null;
     this.enabled = true;
     this.noiseBuffer = null;
   }
 
-  /** Create or resume the context; browsers only allow this after a click or key press. */
+  /** Browsers only allow audio after a click or key press; this waits for that gesture. */
   unlock() {
-    if (!this.enabled) return null;
-    if (typeof window === 'undefined') return null;
+    if (!this.enabled || typeof window === 'undefined') return null;
+    if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return null;
     if (!this.ctx) {
-      if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return null;
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return null;
       try {
@@ -35,7 +32,6 @@ export class AudioBank {
     if (on) this.unlock();
   }
 
-  /** One enveloped oscillator, optionally sliding in pitch. */
   tone(freq, dur, { type = 'sine', gain = 0.12, slide = 0, delay = 0 } = {}) {
     const ctx = this.unlock();
     if (!ctx) return;
@@ -44,17 +40,16 @@ export class AudioBank {
     const env = ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, t);
-    if (slide) osc.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+    if (slide !== 0) osc.frequency.exponentialRampToValueAtTime(Math.max(28, freq + slide), t + dur);
     env.gain.setValueAtTime(0.0001, t);
     env.gain.exponentialRampToValueAtTime(gain, t + Math.min(0.02, dur * 0.3));
     env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     osc.connect(env).connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + dur + 0.02);
+    osc.stop(t + dur + 0.03);
   }
 
-  /** A short filtered burst of white noise, for the crack of a mined block. */
-  noise(dur, { gain = 0.08, cutoff = 1200, delay = 0 } = {}) {
+  noise(dur, { gain = 0.08, cutoff = 1500, delay = 0 } = {}) {
     const ctx = this.unlock();
     if (!ctx) return;
     if (!this.noiseBuffer) {
@@ -84,37 +79,44 @@ export class AudioBank {
   }
 
   mine() {
-    this.noise(0.08, { gain: 0.09, cutoff: 1700 });
-    this.tone(210, 0.08, { type: 'square', gain: 0.05, slide: -110 });
+    this.noise(0.075, { gain: 0.09, cutoff: 1900 });
+    this.tone(190, 0.08, { type: 'square', gain: 0.045, slide: -105 });
   }
 
   place() {
-    this.tone(92, 0.12, { gain: 0.16, slide: -34 });
-    this.noise(0.05, { gain: 0.05, cutoff: 600 });
+    this.tone(88, 0.12, { gain: 0.15, slide: -30 });
+    this.noise(0.05, { gain: 0.05, cutoff: 620 });
   }
 
   core() {
-    this.tone(660, 0.13, { gain: 0.11 });
-    this.tone(990, 0.2, { gain: 0.1, delay: 0.09 });
+    this.tone(690, 0.12, { gain: 0.1 });
+    this.tone(1030, 0.2, { gain: 0.09, delay: 0.08 });
   }
 
   flip() {
-    this.tone(150, 0.46, { type: 'sawtooth', gain: 0.07, slide: 170 });
-    this.noise(0.3, { gain: 0.04, cutoff: 500, delay: 0.05 });
+    this.tone(120, 0.42, { type: 'sawtooth', gain: 0.07, slide: 210 });
+    this.noise(0.32, { gain: 0.05, cutoff: 480, delay: 0.04 });
+    this.tone(52, 0.34, { type: 'triangle', gain: 0.1 });
   }
 
   socket() {
-    this.tone(880, 0.16, { gain: 0.1 });
-    this.tone(1320, 0.22, { gain: 0.08, delay: 0.07 });
-    this.tone(1760, 0.3, { gain: 0.06, delay: 0.15 });
+    this.tone(820, 0.14, { gain: 0.1 });
+    this.tone(1230, 0.2, { gain: 0.08, delay: 0.06 });
+    this.tone(1640, 0.28, { gain: 0.06, delay: 0.13 });
+  }
+
+  denied() {
+    this.tone(140, 0.11, { type: 'square', gain: 0.05, slide: -40 });
   }
 
   win() {
-    [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.34, { gain: 0.11, delay: i * 0.11 }));
-    this.tone(1568, 0.7, { gain: 0.07, delay: 0.46 });
+    [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.34, { gain: 0.11, delay: i * 0.1 }));
+    this.tone(1568, 0.7, { gain: 0.07, delay: 0.44 });
+    this.noise(0.5, { gain: 0.03, cutoff: 3200, delay: 0.42 });
   }
 
   fail() {
     [330, 262, 196, 146].forEach((f, i) => this.tone(f, 0.26, { type: 'triangle', gain: 0.1, delay: i * 0.1 }));
+    this.tone(74, 0.8, { gain: 0.09, delay: 0.3 });
   }
 }

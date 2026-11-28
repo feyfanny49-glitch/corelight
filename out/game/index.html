@@ -5,212 +5,229 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CORELIGHT — eight sky-cores, one beacon</title>
 <!--
-  CORELIGHT — a first-person voxel sandbox on floating sky islands.
-  The twist: F flips gravity, and every flip drops each block that nothing braces, so the islands rearrange under you.
-  The goal: mine the eight sky-cores and set them in the beacon's eight sockets to light it.
-  Controls: WASD walk, Space jump, mouse drag look, left click mine, right click place, 1-9 hotbar, F flip gravity, M sound, R restart.
+  CORELIGHT — a first-person voxel sandbox on floating dusk islands.
+  The twist: F flips the pull, and every block that no brace holds onto lets go and falls the new way.
+  The goal: mine the eight glowing sky-cores and set them in the beacon's eight sockets to light the sky.
+  Everything is local: three.js is vendored under vendor/ and the overlay is HTML, CSS and system-ui type.
 -->
-<meta name="description" content="CORELIGHT: a first-person voxel sandbox on floating sky islands. Mine eight glowing sky-cores, set them in the beacon's sockets to light the sky, and flip gravity so unbraced blocks fall the other way.">
+<meta name="description" content="CORELIGHT: mine eight glowing cores from the undersides of floating islands, set them in the beacon's sockets, and flip gravity so unbraced blocks fall the other way.">
 <link rel="icon" href="data:,">
 <style>
   :root {
-    --ink: #effaff;
-    --dim: #a9d8ef;
+    --ink: #f6f2ea;
+    --dim: #a9b6cf;
     --cyan: #6ff0ff;
-    --amber: #ffb224;
-    --panel: rgba(6, 18, 32, 0.62);
-    --line: rgba(128, 224, 255, 0.26);
+    --amber: #ffb45c;
+    --panel: rgba(8, 11, 26, 0.66);
+    --line: rgba(140, 190, 255, 0.22);
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #08111f; }
-  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); }
-  #game {
-    position: fixed; inset: 0; width: 100%; height: 100%; display: block;
-    touch-action: none; cursor: crosshair;
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #070912; }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
   }
+  #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
   #overlay { position: fixed; inset: 0; pointer-events: none; }
   .hidden { display: none !important; }
-  .label { font-size: 12px; letter-spacing: 0.34em; color: var(--dim); font-weight: 600; }
 
+  #vignette {
+    position: absolute; inset: 0;
+    background: radial-gradient(ellipse at 50% 46%, rgba(0,0,0,0) 42%, rgba(4,6,16,0.34) 78%, rgba(3,4,12,0.6) 100%);
+  }
+
+  /* ---------------- HUD ---------------- */
   #hud { position: absolute; inset: 0; }
-  #top {
-    position: absolute; top: 20px; left: 28px; right: 28px;
+  .top {
+    position: absolute; top: 18px; left: 26px; right: 26px;
     display: flex; align-items: flex-start; justify-content: space-between;
   }
-  #cores-block { line-height: 1; }
   #cores {
-    font-size: 48px; font-weight: 800; letter-spacing: 0.01em; margin-top: 6px;
+    font-size: 46px; font-weight: 800; letter-spacing: 0.01em; line-height: 1;
     font-variant-numeric: tabular-nums;
-    text-shadow: 0 2px 22px rgba(0, 0, 0, 0.55), 0 0 26px rgba(90, 236, 255, 0.35);
+    text-shadow: 0 3px 22px rgba(0, 0, 0, 0.8), 0 0 30px rgba(80, 220, 255, 0.28);
   }
-  #quest {
-    margin-top: 10px; max-width: 320px; font-size: 11.5px; font-weight: 600;
-    letter-spacing: 0.1em; line-height: 1.4; color: #bfe9ff;
-    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+  #cores .num { color: var(--cyan); }
+  #cores .slash { color: #c3d6ea; font-weight: 600; }
+  #cores .lbl { font-size: 30px; letter-spacing: 0.14em; color: #dce8f7; }
+  #gpill {
+    position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+    font-size: 25px; font-weight: 800; letter-spacing: 0.2em;
+    padding: 10px 20px; border-radius: 10px;
+    color: #dfeaff; background: var(--panel); border: 1px solid var(--line);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
   }
-  #cores .slash { color: var(--dim); font-weight: 600; }
-  #gravity {
-    position: absolute; top: 26px; left: 50%; transform: translateX(-50%);
-    font-size: 21px; font-weight: 800; letter-spacing: 0.22em;
-    padding: 9px 20px 8px 22px; border-radius: 10px;
-    color: #dbeeff; background: var(--panel);
-    border: 1px solid var(--line);
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+  #gpill.up {
+    color: #1b1204; background: #ffb02e; border-color: #ffdb9c;
+    box-shadow: 0 0 38px rgba(255, 172, 44, 0.6), 0 10px 30px rgba(0, 0, 0, 0.45);
   }
-  #gravity.up {
-    color: #1b1203; background: var(--amber);
-    border-color: #ffd98a;
-    box-shadow: 0 0 34px rgba(255, 178, 36, 0.55), 0 8px 30px rgba(0, 0, 0, 0.35);
-  }
-  #stats { text-align: right; line-height: 1.15; }
-  #stats .row { display: flex; align-items: baseline; justify-content: flex-end; gap: 12px; }
-  #stats .row + .row { margin-top: 8px; }
-  #stats .value { font-size: 26px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+  #stats { text-align: right; font-size: 29px; font-weight: 700; line-height: 1.32; letter-spacing: 0.04em; text-shadow: 0 3px 16px rgba(0,0,0,0.85); }
+  #stats .k { color: var(--dim); font-size: 21px; letter-spacing: 0.18em; }
+  #stats .v { font-variant-numeric: tabular-nums; color: #f4f8ff; }
+
   #caption {
-    position: absolute; top: 96px; left: 50%; transform: translateX(-50%);
-    width: max-content; max-width: 1240px; text-align: center;
-    font-size: 64px; font-weight: 800; letter-spacing: 0.01em; line-height: 1.1;
-    color: #f2fbff; padding: 14px 30px;
-    background: rgba(4, 14, 26, 0.7);
-    border-radius: 8px; border-top: 2px solid rgba(111, 240, 255, 0.65);
-    text-shadow: 0 3px 16px rgba(0, 0, 0, 0.85);
+    position: absolute; top: 92px; left: 50%; transform: translateX(-50%);
+    width: max-content; max-width: 1130px; white-space: pre-line; text-align: center;
+    font-size: 36px; font-weight: 800; line-height: 1.16; letter-spacing: 0.005em;
+    color: #fff6e8; padding: 12px 30px 14px;
+    background: rgba(7, 10, 24, 0.72);
+    border-top: 3px solid rgba(255, 178, 92, 0.85); border-radius: 10px;
+    text-shadow: 0 3px 18px rgba(0, 0, 0, 0.9);
   }
-  #sound {
-    position: absolute; left: 28px; bottom: 20px;
-    font-size: 16px; font-weight: 700; letter-spacing: 0.16em;
-    color: #cfe9f8; background: rgba(4, 14, 26, 0.55);
-    border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px;
-    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+
+  #crosshair {
+    position: absolute; left: 50%; top: 50%; width: 22px; height: 22px;
+    transform: translate(-50%, -50%); display: none;
   }
-  #sound.off { color: var(--amber); border-color: rgba(255, 178, 36, 0.5); }
-  #crosshair { position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; transform: translate(-50%, -50%); }
-  #crosshair i { position: absolute; background: rgba(255, 255, 255, 0.86); box-shadow: 0 0 6px rgba(0, 0, 0, 0.6); }
-  #crosshair i:nth-child(1) { left: 9px; top: 0; width: 2px; height: 20px; }
-  #crosshair i:nth-child(2) { top: 9px; left: 0; height: 2px; width: 20px; }
+  body.playing #crosshair { display: block; }
+  #crosshair i { position: absolute; background: rgba(255, 250, 242, 0.9); box-shadow: 0 0 7px rgba(0, 0, 0, 0.85); }
+  #crosshair i:nth-child(1) { left: 10px; top: 0; width: 2px; height: 22px; }
+  #crosshair i:nth-child(2) { top: 10px; left: 0; height: 2px; width: 22px; }
+
   #bottom {
-    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
-    display: flex; flex-direction: column; align-items: center; gap: 9px;
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+  }
+  #hint {
+    font-size: 26px; font-weight: 600; letter-spacing: 0.02em; color: #f2f7ff;
+    background: rgba(7, 10, 24, 0.66); border: 1px solid var(--line);
+    border-radius: 8px; padding: 7px 18px; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
   }
   #hotbar { display: flex; gap: 8px; }
   .slot {
-    position: relative; width: 98px; height: 62px; border-radius: 10px;
+    position: relative; width: 104px; height: 68px; border-radius: 10px;
     background: var(--panel); border: 1px solid var(--line);
-    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-    transition: transform 0.12s ease, border-color 0.12s ease;
-  }
-  .slot .chip {
-    width: 22px; height: 22px; border-radius: 4px;
-    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 14px rgba(0, 0, 0, 0.25);
-  }
-  .slot .name { font-size: 11px; letter-spacing: 0.16em; text-transform: uppercase; color: #cfe9f8; }
-  .slot .num {
-    position: absolute; top: 5px; left: 8px; font-size: 11px; font-weight: 700;
-    color: var(--dim);
-  }
-  .slot .count {
-    position: absolute; top: 4px; right: 8px; font-size: 11px; font-weight: 800;
-    color: var(--cyan);
-  }
-  .slot.selected {
-    border-color: var(--cyan); transform: translateY(-5px);
-    box-shadow: 0 0 0 1px var(--cyan), 0 0 26px rgba(111, 240, 255, 0.35), 0 10px 26px rgba(0, 0, 0, 0.4);
-  }
-  #hint {
-    font-size: 13px; letter-spacing: 0.08em; color: rgba(238, 250, 255, 0.94);
-    background: rgba(4, 14, 26, 0.55); border-radius: 6px; padding: 5px 14px;
-    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
-  }
-
-  #title {
-    position: absolute; inset: 0; display: flex; align-items: center;
-    padding: 0 0 0 56px;
-  }
-  #title .title-card {
-    width: 700px; padding: 34px 40px 36px; border-radius: 18px;
-    background: rgba(4, 13, 25, 0.74);
-    border: 1px solid rgba(128, 224, 255, 0.16);
-    box-shadow: 0 30px 90px rgba(0, 0, 0, 0.5);
-  }
-  #title .kicker { font-size: 13px; font-weight: 700; letter-spacing: 0.4em; color: var(--cyan); }
-  #title h1 {
-    margin: 10px 0 14px; font-size: clamp(64px, 8.4vw, 104px); line-height: 0.92;
-    font-weight: 800; letter-spacing: 0.03em; color: #f8feff;
-    text-shadow: 0 0 26px rgba(111, 240, 255, 0.55), 0 6px 26px rgba(0, 0, 0, 0.65);
-  }
-  #title .cover-line {
-    margin: 0 0 10px; max-width: 620px; font-size: 27px; line-height: 1.3;
-    font-weight: 600; color: #eaf8ff; text-shadow: 0 2px 14px rgba(0, 0, 0, 0.8);
-  }
-  #title #twist { color: #ffc65c; }
-  #title .play {
-    margin: 26px 0 0; width: fit-content; align-self: flex-start;
-    font-size: 18px; font-weight: 800; letter-spacing: 0.16em;
-    color: #04121d; background: var(--cyan); border-radius: 6px; padding: 13px 28px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
   }
+  .slot .chip {
+    width: 24px; height: 24px; border-radius: 4px;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.4), 0 0 16px rgba(0, 0, 0, 0.3);
+  }
+  .slot .name { font-size: 15px; letter-spacing: 0.14em; text-transform: uppercase; color: #d7e6f8; }
+  .slot .num { position: absolute; top: 5px; left: 8px; font-size: 14px; font-weight: 700; color: var(--dim); }
+  .slot .count { position: absolute; top: 4px; right: 8px; font-size: 15px; font-weight: 800; color: var(--cyan); }
+  .slot.selected {
+    border-color: var(--cyan); transform: translateY(-5px);
+    box-shadow: 0 0 0 1px var(--cyan), 0 0 28px rgba(111, 240, 255, 0.4), 0 12px 28px rgba(0, 0, 0, 0.45);
+  }
+  #sound {
+    position: absolute; left: 26px; bottom: 18px;
+    font-size: 19px; font-weight: 700; letter-spacing: 0.14em; color: #cfdcef;
+    background: rgba(7, 10, 24, 0.55); border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 12px;
+  }
+  #sound.off { color: var(--amber); border-color: rgba(255, 178, 92, 0.5); }
+  /* The title keeps only the top strip of the HUD, so the cover's card and the unlit beacon both read. */
+  body.title-mode #bottom, body.title-mode #sound { display: none; }
 
+  /* ---------------- title ---------------- */
+  #title { position: absolute; inset: 0; display: flex; align-items: center; padding-left: 44px; }
+  .cover {
+    width: 640px; padding: 26px 32px 26px; border-radius: 20px;
+    background: rgba(7, 10, 24, 0.87); border: 1px solid rgba(140, 190, 255, 0.16);
+    box-shadow: 0 34px 100px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  }
+  .kicker { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: 0.36em; color: var(--cyan); }
+  .cover h1 {
+    margin: 8px 0 12px; font-size: 96px; line-height: 0.94; font-weight: 800; letter-spacing: 0.02em;
+    color: #fff8ec; text-shadow: 0 0 44px rgba(255, 170, 70, 0.42), 0 6px 30px rgba(0, 0, 0, 0.7);
+  }
+  .tagline { margin: 0; font-size: 30px; line-height: 1.28; font-weight: 600; color: #f7efe4; text-shadow: 0 2px 14px rgba(0,0,0,0.8); }
+  .goal { margin: 14px 0 0; font-size: 27px; line-height: 1.3; font-weight: 700; color: #ffd08a; }
+  .keys { margin: 10px 0 0; font-size: 26px; line-height: 1.3; color: #d3e1f2; }
+  .play {
+    margin: 20px 0 0; width: fit-content; font-size: 28px; font-weight: 800; letter-spacing: 0.12em;
+    color: #221305; background: #ffc266; border-radius: 9px; padding: 11px 26px 12px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  }
+  .shotline { margin: 16px 0 0; font-size: 16px; letter-spacing: 0.01em; color: #93a6c2; white-space: nowrap; }
+
+  /* ---------------- result card ---------------- */
   #card {
-    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-    background: rgba(3, 8, 16, 0.28);
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end;
+    padding-right: 54px;
   }
-  .card-inner {
-    text-align: center; padding: 46px 70px 42px; border-radius: 16px;
-    background: rgba(5, 14, 26, 0.8); border: 1px solid rgba(255, 178, 36, 0.4);
-    box-shadow: 0 40px 110px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  .panel {
+    width: 552px; text-align: center; padding: 30px 34px 28px; border-radius: 18px;
+    background: rgba(6, 9, 22, 0.86); border: 1px solid rgba(255, 178, 92, 0.45);
+    box-shadow: 0 40px 110px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.07);
   }
-  #card.win .card-inner { border-color: rgba(111, 240, 255, 0.55); box-shadow: 0 0 90px rgba(60, 220, 255, 0.25), 0 40px 110px rgba(0, 0, 0, 0.6); }
-  #card .eyebrow { font-size: 15px; font-weight: 700; letter-spacing: 0.42em; color: var(--amber); margin-bottom: 18px; }
+  #card.win .panel { border-color: rgba(111, 240, 255, 0.55); box-shadow: 0 0 100px rgba(60, 210, 255, 0.22), 0 40px 110px rgba(0, 0, 0, 0.68); }
+  .eyebrow { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: 0.4em; color: var(--amber); }
   #card.win .eyebrow { color: var(--cyan); }
-  #card h2 { margin: 0; font-size: 64px; line-height: 1.02; letter-spacing: 0.04em; font-weight: 800; }
-  #card .sub { margin: 24px 0 0; font-size: 36px; font-weight: 700; letter-spacing: 0.1em; color: #cbeaff; font-variant-numeric: tabular-nums; }
-  #card .foot { margin: 30px 0 0; font-size: 46px; font-weight: 800; letter-spacing: 0.12em; color: var(--cyan); }
+  .panel h2 { margin: 10px 0 0; font-size: 47px; line-height: 1.04; font-weight: 800; letter-spacing: 0.015em; color: #fff8ee; }
+  .panel .sub { margin: 16px 0 0; font-size: 30px; font-weight: 700; letter-spacing: 0.06em; color: #d5e6fb; font-variant-numeric: tabular-nums; }
+  .panel .foot { margin: 18px 0 0; font-size: 32px; font-weight: 800; letter-spacing: 0.06em; color: var(--cyan); }
+
+  /* ---------------- feedback ---------------- */
+  #pop {
+    position: absolute; left: 50%; top: 34%; transform: translate(-50%, 0);
+    font-size: 40px; font-weight: 800; letter-spacing: 0.06em; color: var(--cyan);
+    text-shadow: 0 3px 20px rgba(0, 0, 0, 0.9); opacity: 0;
+  }
+  #pop.show { animation: pop 1.1s ease-out forwards; }
+  @keyframes pop {
+    0% { opacity: 0; transform: translate(-50%, 18px) scale(0.94); }
+    16% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+    62% { opacity: 1; transform: translate(-50%, -18px) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -52px) scale(1); }
+  }
+  #flash { position: absolute; inset: 0; opacity: 0; background: transparent; }
+  #flash.on { animation: flash 0.42s ease-out forwards; }
+  @keyframes flash {
+    0% { opacity: 0.5; } 100% { opacity: 0; }
+  }
 </style>
 </head>
 <body>
-<canvas id="game" width="1280" height="800" aria-label="CORELIGHT: a voxel sky-island sandbox. Mine the eight glowing sky-cores, set them in the beacon's sockets, and flip gravity with F."></canvas>
+<canvas id="game" width="1280" height="800" aria-label="CORELIGHT: a voxel sky-island sandbox. Mine the eight glowing cores, set them in the beacon's sockets and flip gravity with F."></canvas>
 
 <div id="overlay">
-  <div id="hud" class="hidden">
-    <div id="top">
-      <div id="cores-block">
-        <div class="label">CORES</div>
-        <div id="cores">0<span class="slash">/8</span></div>
-        <div id="quest">goal: set all 8 sky-cores in the beacon's sockets</div>
-      </div>
-      <div id="gravity">GRAVITY DOWN</div>
+  <div id="vignette"></div>
+
+  <div id="hud">
+    <div class="top">
+      <div id="cores"><span class="lbl">CORES</span> <span class="num">0</span><span class="slash">/8</span></div>
+      <div id="gpill">GRAVITY DOWN</div>
       <div id="stats">
-        <div class="row"><span class="label">TIME</span><span class="value" id="time">0:00</span></div>
-        <div class="row"><span class="label">DEATHS</span><span class="value" id="deaths">0</span></div>
+        <div><span class="k">TIME</span> <span class="v" id="time">0:00</span></div>
+        <div><span class="k">DEATHS</span> <span class="v" id="deaths">0</span></div>
       </div>
     </div>
-    <div id="caption"></div>
-    <div id="sound">M  sound: on</div>
+    <div id="caption" class="hidden"></div>
     <div id="crosshair"><i></i><i></i></div>
+    <div id="sound">M  sound: on</div>
     <div id="bottom">
+      <div id="hint">left click: mine · right click: place · F: flip gravity</div>
       <div id="hotbar"></div>
-      <div id="hint">left click: mine · right click: place · F: flip gravity · M: sound</div>
     </div>
   </div>
 
   <div id="title" class="hidden">
-    <div class="title-card">
-      <div class="kicker">A VOXEL SANDBOX IN THE SKY</div>
+    <div class="cover">
+      <p class="kicker">A VOXEL SANDBOX IN THE SKY</p>
       <h1>CORELIGHT</h1>
-      <p class="cover-line" id="goal">mine the eight sky-cores, set them in the beacon's eight sockets.</p>
-      <p class="cover-line" id="twist">F flips gravity — every block that isn't braced falls the other way.</p>
+      <p class="tagline">eight glowing cores, one beacon — mine them and light the sky</p>
+      <p class="goal">goal: set all 8 cores in the beacon's sockets</p>
+      <p class="keys">WASD move · SPACE jump · F flip gravity · R restart</p>
       <p class="play">click to play</p>
+      <p class="shotline">shots: 1 title · 2 the flip · 3 beacon lit · 4 the fall</p>
     </div>
   </div>
 
   <div id="card" class="hidden">
-    <div class="card-inner">
-      <div class="eyebrow" id="card-eyebrow">RUN OVER</div>
+    <div class="panel">
+      <p class="eyebrow" id="card-eyebrow">RUN OVER</p>
       <h2 id="card-title">YOU FELL OUT OF THE SKY</h2>
       <p class="sub" id="card-sub">CORES 0/8 · TIME 0:00</p>
       <p class="foot" id="card-foot">R to restart</p>
     </div>
   </div>
+
+  <div id="pop"></div>
+  <div id="flash"></div>
 </div>
 
 <script type="importmap">

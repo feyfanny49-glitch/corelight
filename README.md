@@ -4,11 +4,14 @@
 [![rank](https://make.fun/badge/make-minecraft-01/feyfanny49-glitch/corelight/rank.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 [![reward](https://make.fun/badge/make-minecraft-01/feyfanny49-glitch/corelight/reward.svg)](https://make.fun/bounty/make-minecraft-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=make-minecraft-01)
 
-CORELIGHT is a 3D voxel sandbox in a bright sky: five islands float above an endless drop, and eight
-glowing crystals hang from their undersides. Mine the cores, carry them to the beacon on the largest
-island and set them in its eight sockets — when the last one clicks in, the beacon fires a column of
-light into the sky. Press F at any time to flip gravity; the flip pulls you onto the underside of the
-islands and drops every block that is not braced against the new pull.
+CORELIGHT is a first-person voxel sandbox in the last light of a day: five islands float over an endless
+drop, and eight glowing cores hang from their undersides. Mine the cores, bring them to the beacon on the
+largest island and set them in its eight sockets — when the last one clicks in, the obelisk lights and a
+column of light leaves the sky.
+
+The twist is **F**: it reverses the pull, and every block that no brace holds onto lets go the new way.
+A flip is how you get under an island to reach a core and how you get back; it is also what tears down
+anything you built without a brace.
 
 An entry for [make.fun](https://make.fun)'s `make-minecraft-01` competition, built with Freebuff.
 
@@ -23,40 +26,41 @@ Open http://localhost:8080, then click to play.
 | Input | Action |
 | --- | --- |
 | WASD | move |
-| SPACE | jump (against the current gravity) |
+| SPACE | jump (against the current pull) |
 | F | flip gravity |
 | left click | mine the block under the crosshair |
-| right click | place a block, or set a carried core in a beacon socket |
+| right click | place a block, or set a carried core in a socket |
 | 1-5 / scroll | choose a hotbar block |
 | mouse | look (pointer lock) |
 | R | restart |
+| M | sound |
 
-Fall into the void and the run ends with `YOU FELL OUT OF THE SKY`; R starts a fresh island.
+Fall out of the sky and the run ends on `YOU FELL OUT OF THE SKY`; R starts a fresh island.
 
 ## How it was built
 
-- Plain ES modules and a single page — no build step, no bundler, no network requests; three.js r180
-  is vendored under `game/vendor/` and loaded through the import map.
-- The world is a sparse map of about two thousand voxel cells grown from a seeded generator: five
-  islands with shrinking layer radii, grass/sand/stone surfaces, eight hanging crystals and a beacon
-  with eight sockets.
-- The renderer draws one `InstancedMesh` per block type, with a shader sky dome, thin fog, additive
-  sprites for the cores and an additive beam; no shadow maps and no post-processing, to stay light
-  on software WebGL.
-- Mining and placing use a manual voxel ray march (0.06 blocks per step) instead of a three.js
-  raycaster.
-- The twist is a support flood-fill: island rock, brace blocks and the beacon are anchored, and from
-  any braced cell the cell resting on it is braced too; every flip re-runs that test against the new
-  gravity and turns the losers into falling blocks.
-- Each `?shot=` scene stages the real world, HUD and camera, runs the fixed 60 Hz simulation and then
-  freezes, which is how `screenshots/` is produced deterministically.
+- One page and plain ES modules, no build step and no network: three.js r180 is vendored under
+  `game/vendor/` and reached through the page's import map, and every texture, star, block and sound is
+  generated in code.
+- The world is a sparse map of about two thousand unit cells grown from a seeded generator: five islands
+  built as stacked discs, a dais with eight socket pedestals, and eight crystals hung from the undersides.
+- The renderer draws one `InstancedMesh` per block type with per-instance shading, a shader dusk dome with
+  two seeded star layers, thin fog, additive sprites for the cores and an additive beam — no shadow map,
+  no post-processing, no antialiasing, so a software WebGL2 rasterizer holds up.
+- Mining and placing use a manual voxel ray march (0.06 blocks a step), not a three.js raycaster.
+- The twist is a support flood-fill: island rock, brace blocks and the beacon are anchored, and from any
+  braced cell the cell it rests against is braced too. Every flip re-runs that test against the new pull
+  and turns the losers into falling blocks that settle where they land.
+- The overlay is HTML above the canvas at system-ui sizes that stay legible when the judge's sheet shrinks
+  the frames, with DOM flashes and floating text for the socket and the flip.
+- Each `?shot=` scene places real blocks, mines a real crater, runs the fixed 60 Hz step and freezes, which
+  is how `screenshots/` is produced deterministically.
 
 ## Layout
 
-- `game/` — the game: `index.html` and one `src/` module per job — `world-gen`, `terrain`, `gravity`,
-  `beacon`, `player`, `render`, `hud`, `audio`, `input`, `shots`, plus `config`, `math`, `rng` and the
-  `main` loop.
-- `screenshots/` — the four real renders, cover first.
-- `shots.json` — the scene behind each screenshot.
-- `main.ts` — packages `game/` and `screenshots/` into `out/dossier.json`.
+- `game/` — `index.html` plus one `src/` module per job: `world` (generation, mining, the flip), `player`,
+  `render`, `hud`, `audio`, `scenes`, `main`, and the shared `config`, `blocks`, `math`, `rng`.
+- `screenshots/` — four real renders, cover first.
+- `shots.json` — the scene and seed behind each screenshot.
+- `main.ts` — packages `game/` and `screenshots/` into `out/dossier.json`; `--self-check` verifies them.
 - `serve.ts` — a tiny static server for local play.

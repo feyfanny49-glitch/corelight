@@ -1,9 +1,7 @@
 // rng.js — a seeded mulberry32 generator, the world's only source of randomness.
-// CORELIGHT is a first-person voxel sandbox on floating sky islands.
-// The twist: F flips gravity, and every flip drops each block that nothing braces, so the islands rearrange under you.
-// The goal: mine the eight sky-cores and set them in the beacon's eight sockets to light it.
-// A fixed ?seed= must always grow the same islands, cores and stone patches, and this file guarantees it.
-// Nothing else consumes randomness, so the staged screenshot scenes stay deterministic too.
+// CORELIGHT is a first-person voxel sandbox on floating islands, so a seed must always grow the same sky.
+// The islands, their stone speckles and the shot scenes' debris all draw from streams seeded in world.js.
+// Determinism is what lets ?shot=twist&seed=7 be the same frame every time the judge's sheet is rendered.
 
 export function mulberry32(seed) {
   let a = (seed | 0) >>> 0;

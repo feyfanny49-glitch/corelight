@@ -1,36 +1,34 @@
-// config.js — the rulebook's numbers: fixed step, island and player sizes, gravity, reach, cores, sockets.
-// CORELIGHT is a first-person voxel sandbox on floating sky islands.
-// The twist: F flips gravity, and every flip drops each block that nothing braces, so the islands rearrange under you.
-// The goal: mine the eight sky-cores and set them in the beacon's eight sockets to light it.
-// This file holds no behaviour of its own; the world, the player, the view and the HUD all read it.
-// Keeping every number here means one edit retunes the whole game without hunting through the modules.
+// config.js — the rulebook: fixed step, island sizes, the walker's body, two-way gravity, reach and the void.
+// CORELIGHT is a first-person voxel sandbox on five islands that float above an endless drop.
+// The twist is F: it reverses the pull, and every block no brace holds onto lets go the new way.
+// Every number the world, the walker, the camera and the overlay use sits here, so one edit retunes the whole build.
+// Nothing in this file runs on its own; it is the single place the game's tuning is written down.
 
-export const STEP = 1 / 60;
-export const MAX_FRAME = 0.1;
-export const SEED = 7;
+export const STEP = 1 / 60;              // the simulation's fixed step, in seconds
+export const MAX_FRAME = 0.1;            // a long frame is cut here so a tab switch cannot teleport the walker
+export const DEFAULT_SEED = 7;
 export const VIEW = { width: 1280, height: 800 };
 
-export const WALK = 5.4;
-export const AIR_WALK = 4.4;
-export const JUMP = 7.8;
+// The walker. Units are blocks; the eye sits near the top of the 1.72-block body.
+export const WALK = 5.2;
+export const AIR_WALK = 6.4;
+export const JUMP = 8.2;
 export const GRAVITY = 21;
 export const TERMINAL = 27;
-export const PLAYER = { width: 0.62, height: 1.72, eye: 1.56 };
+export const PLAYER = { width: 0.62, height: 1.72, eye: 1.54 };
 
-export const REACH = 6.5;
+// The hands. A ray march, not a three.js raycaster: the world is a sparse map of unit cells.
+export const REACH = 6.4;
 export const RAY_STEP = 0.06;
 
+// The goal.
 export const CORE_TOTAL = 8;
-export const CORES_TO_LIGHT = 8;
-
-export const FALL_ACCEL = 26;
-export const FALL_MAX = 220;
-export const FALL_SPEED = 30;
-
-export const VOID_LOW = -62;
-export const VOID_HIGH = 86;
-export const VOID_SIDE = 130;
-
 export const SOCKET_RING = [
   [0, -2], [2, -2], [2, 0], [2, 2], [0, 2], [-2, 2], [-2, 0], [-2, -2],
 ];
+
+// Blocks torn loose by a flip, and how far out of the world a run may drift before it ends.
+export const FALL_ACCEL = 30;
+export const FALL_SPEED = 34;
+export const FALL_MAX = 260;
+export const VOID = { low: -56, high: 82, side: 112 };

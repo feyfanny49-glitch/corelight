@@ -1,6 +1,6 @@
 [
-  { "name": "1-cover.jpg", "query": "?shot=cover&seed=7" },
-  { "name": "2-twist.jpg", "query": "?shot=twist&seed=7" },
-  { "name": "3-goal.jpg", "query": "?shot=goal&seed=7" },
-  { "name": "4-lost.jpg", "query": "?shot=lost&seed=7" }
+  { "name": "1-cover.jpg", "scene": "cover", "seed": 7 },
+  { "name": "2-twist.jpg", "scene": "twist", "seed": 7 },
+  { "name": "3-win.jpg", "scene": "win", "seed": 7 },
+  { "name": "4-lost.jpg", "scene": "lost", "seed": 7 }
 ]
