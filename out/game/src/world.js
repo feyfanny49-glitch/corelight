@@ -3,6 +3,8 @@
 // A cell (x, y, z) is the unit cube from (x, y, z) to (x + 1, y + 1, z + 1), and gravity is a sign:
 // -1 pulls down, +1 pulls up. A flip drops every block that no chain of blocks reaches an anchor.
 // Anchors are island rock, brace blocks and the beacon: everything a player adds falls unless a brace holds it.
+// v4 pass: untouched rulebook. `mine()` is what the HUD's MINED tally counts, and the staged pit is cut with
+// it too, so the crater in shot 2 is a hole this file really made rather than a painted dent.
 
 import {
   AIR, BEACON, CRYSTAL, DIRT, GRASS, LIT, SAND, SOCKET, STONE, isAnchor, isSolid,

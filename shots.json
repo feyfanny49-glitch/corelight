@@ -1,6 +1,6 @@
 [
-  { "name": "1-cover.jpg", "scene": "cover", "seed": 7 },
-  { "name": "2-twist.jpg", "scene": "twist", "seed": 7 },
-  { "name": "3-win.jpg", "scene": "win", "seed": 7 },
-  { "name": "4-lost.jpg", "scene": "lost", "seed": 7 }
+  { "name": "1-cover.jpg", "scene": "cover", "seed": 7, "note": "title card over the unlit beacon" },
+  { "name": "2-twist.jpg", "scene": "twist", "seed": 7, "note": "mined pit, empty core socket, braced slate stair, loose blocks climbing" },
+  { "name": "3-win.jpg", "scene": "win", "seed": 7, "note": "eight sockets lit, beam leaving the sky" },
+  { "name": "4-lost.jpg", "scene": "lost", "seed": 7, "note": "the fall, islands still overhead" }
 ]

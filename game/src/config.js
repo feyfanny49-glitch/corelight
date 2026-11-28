@@ -3,6 +3,7 @@
 // The twist is F: it reverses the pull, and every block no brace holds onto lets go the new way.
 // Every number the world, the walker, the camera and the overlay use sits here, so one edit retunes the whole build.
 // Nothing in this file runs on its own; it is the single place the game's tuning is written down.
+// v4 pass: no tuning moved. The stat column gained MINED and PLACED, and both are counts, not constants.
 
 export const STEP = 1 / 60;              // the simulation's fixed step, in seconds
 export const MAX_FRAME = 0.1;            // a long frame is cut here so a tab switch cannot teleport the walker

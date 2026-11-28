@@ -2,6 +2,8 @@
 // CORELIGHT is looked at, not read: the frame has to say "floating dusk islands" in one glance at a third size.
 // One InstancedMesh per block type, a shader gradient dome, additive sprites and a beam: no shadow map, no
 // post-processing, no antialiasing, so a software WebGL2 rasterizer still draws it. All art is made in code.
+// v4 pass: the burst that hangs over shot 2's pit is thrown by `burst()` from the crater floor, so the shards in
+// the frame are the same debris a player's pick throws, only frozen mid-climb under the flipped pull.
 
 import * as THREE from 'three';
 import { AIR, BLOCKS, HOTBAR } from './blocks.js';

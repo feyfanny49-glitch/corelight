@@ -3,6 +3,8 @@
 // hands the work to world.js (blocks and the flip), player.js (the body), render.js, hud.js and audio.js.
 // A ?shot= URL stages one scene, freezes the clock and publishes window.__shotFacts for the screenshot harness.
 // A normal load shows the title, takes a click to start, and keeps the overlay as HTML above the canvas.
+// v4 pass: `mined` counts every cell the player breaks (the pit and the cores) and `placed` every cell the
+// player sets (blocks, braces, cores in a socket), so the HUD column is a record of work and not decoration.
 
 import { AIR, CRYSTAL, HOTBAR, SOCKET } from './blocks.js';
 import { Sound } from './audio.js';
@@ -29,6 +31,8 @@ class Game {
     this.anim = 0;
     this.titleT = 0;
     this.deaths = 0;
+    this.mined = 0;
+    this.placed = 0;
     this.carried = 0;
     this.selected = 0;
     this.stageCam = { ...TITLE_CAM };
@@ -52,6 +56,8 @@ class Game {
     this.mode = 'play';
     this.time = 0;
     this.deaths = 0;
+    this.mined = 0;
+    this.placed = 0;
     this.carried = 0;
     this.selected = 0;
     this.stageCam = null;
@@ -69,6 +75,8 @@ class Game {
     this.mode = 'title';
     this.time = 0;
     this.deaths = 0;
+    this.mined = 0;
+    this.placed = 0;
     this.carried = 0;
     this.titleT = 0;
     this.stageCam = { ...TITLE_CAM };
@@ -94,7 +102,7 @@ class Game {
     this.hud.showCard(
       'win',
       'SKY LIT',
-      this.world.coresSet() + '/8 CORES · TIME ' + formatTime(this.time),
+      this.world.coresSet() + '/8 CORES MINED · TIME ' + formatTime(this.time),
       'R to play again',
     );
     document.body.classList.remove('playing');
@@ -144,6 +152,8 @@ class Game {
       this.sound.denied();
       return;
     }
+    this.mined += 1;
+    this.hud.setMined(this.mined);
     this.view.burst(hit.x, hit.y, hit.z, result.type, 10);
     this.sound.mine();
     if (result.core) {
@@ -169,6 +179,8 @@ class Game {
       }
       if (this.world.fillSocket(index)) {
         this.carried -= 1;
+        this.placed += 1;
+        this.hud.setPlaced(this.placed);
         this.hud.setCarried(this.carried);
         this.sound.socket();
         this.hud.flash('rgba(90,235,255,0.42)');
@@ -190,7 +202,10 @@ class Game {
       z0: this.player.pos.z - h, z1: this.player.pos.z + h,
     };
     if (overlaps(block, body)) return;
-    if (this.world.place(cell.x, cell.y, cell.z, type)) this.sound.place();
+    if (!this.world.place(cell.x, cell.y, cell.z, type)) return;
+    this.placed += 1;
+    this.hud.setPlaced(this.placed);
+    this.sound.place();
   }
 
   select(index) {

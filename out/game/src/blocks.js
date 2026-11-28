@@ -2,6 +2,8 @@
 // CORELIGHT's blocks are its own set: moss, loam, slate, dust, core crystal, socket, obelisk, copper brace.
 // `solid` blocks collide and can be mined; `glow` blocks are drawn unlit so they read as light sources;
 // `anchor` blocks brace whatever rests against them, which is the whole point of a brace in a gravity flip.
+// v4 pass: no id changed. Slate (`STONE`) is the block shot 2's stair is built from, because its pale grey
+// separates at a glance from the moss and loam of the island the pit was cut into.
 
 export const AIR = 0;
 export const GRASS = 1;

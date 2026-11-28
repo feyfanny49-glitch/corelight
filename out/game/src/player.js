@@ -2,6 +2,8 @@
 // CORELIGHT is a first-person voxel sandbox, so the body is a 0.62 x 1.72 box against unit cells.
 // Jumping always pushes against the current pull, so the same keys work standing on an island's underside.
 // This file keeps the body out of the blocks and turns yaw/pitch into a walking direction; nothing else.
+// v4 pass: the body is unchanged. Standing on the slate stair in shot 2's build is the same box collision that
+// keeps a walker out of the island, only with gravity pointing the other way.
 
 import { AIR_WALK, GRAVITY, JUMP, PLAYER, TERMINAL, WALK } from './config.js';
 import { clamp } from './math.js';

@@ -2,6 +2,8 @@
 // CORELIGHT is a first-person voxel sandbox on floating islands, so almost every rule talks about a unit cell.
 // A cell (x, y, z) is the cube from (x, y, z) to (x + 1, y + 1, z + 1); its centre is half a block further.
 // Keeping key building, hashing and look vectors identical everywhere is what makes the shots reproducible.
+// v4 pass: unchanged helpers. `cellKey`/`splitKey` are what the MINED tally rides on, since mining a cell and
+// removing its key are the same act in world.js.
 
 export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 

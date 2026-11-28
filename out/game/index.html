@@ -11,7 +11,6 @@
   Everything is local: three.js is vendored under vendor/ and the overlay is HTML, CSS and system-ui type.
 -->
 <meta name="description" content="CORELIGHT: mine eight glowing cores from the undersides of floating islands, set them in the beacon's sockets, and flip gravity so unbraced blocks fall the other way.">
-<link rel="icon" href="data:,">
 <style>
   :root {
     --ink: #f6f2ea;
@@ -66,15 +65,18 @@
   #stats .k { color: var(--dim); font-size: 21px; letter-spacing: 0.18em; }
   #stats .v { font-variant-numeric: tabular-nums; color: #f4f8ff; }
 
+  /* The caption sits under the frame's subject, above the hint and the hotbar, so the sky stays clear. */
   #caption {
-    position: absolute; top: 92px; left: 50%; transform: translateX(-50%);
-    width: max-content; max-width: 1130px; white-space: pre-line; text-align: center;
+    position: absolute; bottom: 176px; left: 50%; transform: translateX(-50%);
+    width: max-content; max-width: 1160px; white-space: pre-line; text-align: center;
     font-size: 36px; font-weight: 800; line-height: 1.16; letter-spacing: 0.005em;
     color: #fff6e8; padding: 12px 30px 14px;
     background: rgba(7, 10, 24, 0.72);
     border-top: 3px solid rgba(255, 178, 92, 0.85); border-radius: 10px;
     text-shadow: 0 3px 18px rgba(0, 0, 0, 0.9);
   }
+  /* The twist line is the longest on the sheet: one size down keeps it on a single row at 1280 wide. */
+  #caption.compact { font-size: 26px; letter-spacing: 0; padding: 9px 20px 11px; }
 
   #crosshair {
     position: absolute; left: 50%; top: 50%; width: 22px; height: 22px;
@@ -90,7 +92,7 @@
     display: flex; flex-direction: column; align-items: center; gap: 8px;
   }
   #hint {
-    font-size: 26px; font-weight: 600; letter-spacing: 0.02em; color: #f2f7ff;
+    font-size: 26px; font-weight: 600; letter-spacing: 0.02em; color: #f2f7ff; white-space: nowrap;
     background: rgba(7, 10, 24, 0.66); border: 1px solid var(--line);
     border-radius: 8px; padding: 7px 18px; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
   }
@@ -158,7 +160,8 @@
   .eyebrow { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: 0.4em; color: var(--amber); }
   #card.win .eyebrow { color: var(--cyan); }
   .panel h2 { margin: 10px 0 0; font-size: 47px; line-height: 1.04; font-weight: 800; letter-spacing: 0.015em; color: #fff8ee; }
-  .panel .sub { margin: 16px 0 0; font-size: 30px; font-weight: 700; letter-spacing: 0.06em; color: #d5e6fb; font-variant-numeric: tabular-nums; }
+  /* The win sub now names the mining work, so it is set to stay on one line inside the panel. */
+  .panel .sub { margin: 16px 0 0; font-size: 27px; font-weight: 700; letter-spacing: 0; white-space: nowrap; color: #d5e6fb; font-variant-numeric: tabular-nums; }
   .panel .foot { margin: 18px 0 0; font-size: 32px; font-weight: 800; letter-spacing: 0.06em; color: var(--cyan); }
 
   /* ---------------- feedback ---------------- */
@@ -180,6 +183,7 @@
     0% { opacity: 0.5; } 100% { opacity: 0; }
   }
 </style>
+<link rel="icon" href="data:,">
 </head>
 <body>
 <canvas id="game" width="1280" height="800" aria-label="CORELIGHT: a voxel sky-island sandbox. Mine the eight glowing cores, set them in the beacon's sockets and flip gravity with F."></canvas>
@@ -194,6 +198,8 @@
       <div id="stats">
         <div><span class="k">TIME</span> <span class="v" id="time">0:00</span></div>
         <div><span class="k">DEATHS</span> <span class="v" id="deaths">0</span></div>
+        <div><span class="k">MINED</span> <span class="v" id="mined">0</span></div>
+        <div><span class="k">PLACED</span> <span class="v" id="placed">0</span></div>
       </div>
     </div>
     <div id="caption" class="hidden"></div>

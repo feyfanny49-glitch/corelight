@@ -1,7 +1,8 @@
-// hud.js — the DOM overlay: cores, gravity, time, deaths, the hotbar, the hint, the title and result cards.
+// hud.js — the DOM overlay: cores, gravity, time, deaths, mined, placed, the hotbar and the result cards.
 // CORELIGHT's overlay is HTML above the canvas, set in system-ui at sizes that survive a third-scale sheet.
 // Nothing here owns state: main.js writes the model in, and this file only formats and toggles it.
 // It also carries the feedback text and flashes, so the frame shows what just happened without a log.
+// v4 pass: MINED and PLACED join the stats column, each with its own cache, so the sheet counts real work.
 
 import { BLOCKS, CRYSTAL, HOTBAR } from './blocks.js';
 import { CORE_TOTAL } from './config.js';
@@ -18,6 +19,8 @@ export class Hud {
     this.coresEl = document.getElementById('cores');
     this.timeEl = document.getElementById('time');
     this.deathsEl = document.getElementById('deaths');
+    this.minedEl = document.getElementById('mined');
+    this.placedEl = document.getElementById('placed');
     this.gravityEl = document.getElementById('gpill');
     this.captionEl = document.getElementById('caption');
     this.soundEl = document.getElementById('sound');
@@ -31,7 +34,7 @@ export class Hud {
     this.popEl = document.getElementById('pop');
     this.flashEl = document.getElementById('flash');
     this.slots = [];
-    this.cache = { cores: -1, time: '', deaths: -1, gravity: 0, carried: -1, slot: -1 };
+    this.cache = { cores: -1, time: '', deaths: -1, mined: -1, placed: -1, gravity: 0, carried: -1, slot: -1 };
     this.buildHotbar();
   }
 
@@ -93,6 +96,20 @@ export class Hud {
     this.deathsEl.textContent = String(n);
   }
 
+  /** Blocks this run has broken: the pit, the cores under the islands, everything the pick took out. */
+  setMined(n) {
+    if (this.cache.mined === n) return;
+    this.cache.mined = n;
+    this.minedEl.textContent = String(n);
+  }
+
+  /** Blocks this run has set down: the stair, the braces, and the cores clicked into the ring. */
+  setPlaced(n) {
+    if (this.cache.placed === n) return;
+    this.cache.placed = n;
+    this.placedEl.textContent = String(n);
+  }
+
   setGravity(sign) {
     if (this.cache.gravity === sign) return;
     this.cache.gravity = sign;
@@ -101,9 +118,11 @@ export class Hud {
     this.gravityEl.classList.toggle('up', up);
   }
 
+  /** One caption line; a long one drops a size so it stays a single line at 1280 wide. */
   setCaption(text) {
     this.captionEl.textContent = text;
     this.captionEl.classList.toggle('hidden', !text);
+    this.captionEl.classList.toggle('compact', Boolean(text) && text.length > 58);
   }
 
   setSound(on) {
@@ -149,6 +168,8 @@ export class Hud {
     this.setCores(game.world.coresSet());
     this.setTime(game.time);
     this.setDeaths(game.deaths);
+    this.setMined(game.mined);
+    this.setPlaced(game.placed);
     this.setGravity(game.world.gravity);
     this.setCarried(game.carried);
     this.selectSlot(game.selected);

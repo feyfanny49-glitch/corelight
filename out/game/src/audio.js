@@ -2,6 +2,8 @@
 // CORELIGHT gives every action its own short cue: break, place, core taken, gravity flip, socket fill, the
 // beacon's win and the fall. The context is created only after a real gesture, so a staged screenshot never
 // opens an audio device, and the game keeps working with sound off (M).
+// v4 pass: the same bank. The MINED/PLACED counters are silent on purpose — the break and place cues already
+// fire on the two actions they count, so the ear and the number agree without a third sound.
 
 export class Sound {
   constructor() {

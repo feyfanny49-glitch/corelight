@@ -52,9 +52,13 @@ Fall out of the sky and the run ends on `YOU FELL OUT OF THE SKY`; R starts a fr
   braced cell the cell it rests against is braced too. Every flip re-runs that test against the new pull
   and turns the losers into falling blocks that settle where they land.
 - The overlay is HTML above the canvas at system-ui sizes that stay legible when the judge's sheet shrinks
-  the frames, with DOM flashes and floating text for the socket and the flip.
+  the frames, with DOM flashes and floating text for the socket and the flip, plus a right-hand stat column
+  of TIME, DEATHS, MINED and PLACED that reads even at a third of full size.
 - Each `?shot=` scene places real blocks, mines a real crater, runs the fixed 60 Hz step and freezes, which
   is how `screenshots/` is produced deterministically.
+- The v4 pass added counters that cannot lie: `MINED` rises for every cell the pick breaks (including the
+  cores under an island) and `PLACED` for every cell set, and shot 2 was restaged to show a mined pit, an
+  empty core socket, and a slate stair held up by its brace right beside the loose blocks climbing away.
 
 ## Layout
 
