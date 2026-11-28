@@ -1,78 +1,102 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one starts a fresh world from the seed
-// and plays the real rules forward: the digger walks, digs a shaft down toward the nearest gems and
-// builds a few blocks (the sand falls, as the twist says), so the same seed always gives the same frame.
-import { GEM, LAVA, STEP } from './config.js';
-import { MODE_PLAY, MODE_TITLE } from './game.js';
+// shots.js — the four staged scenes behind ?shot=cover|twist|goal|lost, each frozen for a screenshot.
+// CORELIGHT is a first-person voxel sandbox on floating sky islands.
+// The twist: F flips gravity, and every flip drops each block that nothing braces, so the islands rearrange under you.
+// The goal: mine the eight sky-cores and set them in the beacon's eight sockets to light it.
+// Each scene shows one part of that pitch: the title, the flip, the socket hunt and the fall.
+// The real world and simulation are used, so the frames are honest renders rather than mock-ups.
 
-/** Hold the controls for `seconds` of play. */
-function play(game, seconds, controls) {
-  for (let t = 0; t < seconds; t += STEP) game.step(STEP, { move: 0, jump: false, slot: -1, dig: false, place: false, mouse: { x: 0, y: 0 }, ...controls });
+import { DIRT, GRASS, SAND, STONE } from './blocks.js';
+
+const TWIST_CAPTION = "THE TWIST: flip gravity (F) — every block that isn't braced falls the other way";
+const GOAL_CAPTION = "MINE THE 8 SKY-CORES → SET THEM IN THE BEACON'S 8 SOCKETS";
+
+/** The title: the lit beacon, the island vista and the game's name, with no HUD in the way. */
+function cover(game) {
+  game.toTitle();
+  game.world.gravity = -1;
+  for (let i = 0; i < 8; i += 1) game.world.fillSocket(i);
+  game.hud.setTitle(true);
+  game.hud.setHudVisible(false);
+  game.hud.hideCard();
+  game.hud.setCaption('');
+  game.view.setSky('day');
+  game.camera = { pos: { x: 28, y: -8, z: 36 }, look: { x: -18, y: 5, z: -2 }, fov: 60 };
 }
 
-/** Dig straight down under the digger (both columns its body stands on) `depth` tiles, a tile at a time, falling as it goes. */
-function digDown(game, depth) {
-  for (let i = 0; i < depth; i += 1) {
-    const b = game.player.body;
-    const y = Math.floor(b.y + 1.75);
-    game.digAt(Math.floor(b.x), y);
-    game.digAt(Math.floor(b.x + 0.74), y);
-    play(game, 0.3, {});
-  }
+function twist(game) {
+  game.start();
+  game.time = 41;
+  // A loose stone ledge hanging just outside the rim: nothing above it, so the flip drops it upward.
+  const ledge = [
+    [10, -10, 16, STONE], [12, -11, 17, SAND], [14, -9, 16, DIRT],
+    [11, -8, 19, GRASS], [13, -9, 20, STONE], [15, -8, 19, SAND],
+    [10, -12, 21, DIRT], [12, -7, 22, GRASS], [14, -11, 21, STONE],
+  ];
+  for (const [x, y, z, type] of ledge) game.world.set(x, y, z, type);
+  game.world.flipGravity();
+  game.simulate(0.55);
+  // Fan the dropped blocks out along their climb so the frozen frame reads as motion.
+  game.world.falling.forEach((f, i) => {
+    f.off = 0.4 + ((i * 5) % 9) * 0.38;
+    f.vy = 5 + (i % 4) * 1.1;
+  });
+  game.hud.setGravity(1);
+  game.hud.setCaption(TWIST_CAPTION);
+  game.hud.hideCard();
+  game.view.setSky('day');
+  game.camera = { pos: { x: 12, y: -22, z: 40 }, look: { x: 3, y: -3, z: 6 }, fov: 60 };
 }
 
-/** Dig the cells beside the digger, `steps` columns toward `side` (-1 or 1), walking into the gap. */
-function tunnel(game, side, steps) {
-  for (let i = 0; i < steps; i += 1) {
-    const b = game.player.body;
-    const x = Math.floor(b.x + 0.35) + side;
-    const y = Math.floor(b.y + 1.2);
-    game.digAt(x, y);
-    game.digAt(x, y - 1);
-    play(game, 0.1, { move: side });
-  }
+function goal(game) {
+  game.start();
+  game.world.gravity = -1;
+  for (let i = 0; i < 5; i += 1) game.world.fillSocket(i);
+  game.crystals = 1;
+  game.selected = 0;
+  game.time = 34;
+  game.player.pos = { x: 8, y: 1.01, z: 8 };
+  game.player.vel = { x: 0, y: 0, z: 0 };
+  game.player.yaw = Math.PI * 0.25;
+  game.player.pitch = 0.12;
+  game.player.grounded = true;
+  game.hud.setCores(5);
+  game.hud.setCrystals(1);
+  game.hud.selectSlot(0);
+  game.hud.setCaption(GOAL_CAPTION);
+  game.hud.hideCard();
+  game.view.setSky('day');
+  game.camera = null;
+}
+
+function lost(game) {
+  game.start();
+  for (let i = 0; i < 3; i += 1) game.world.fillSocket(i);
+  game.world.gravity = -1;
+  game.crystals = 2;
+  game.time = 134;
+  game.deaths = 1;
+  game.mode = 'lost';
+  game.player.vel = { x: 0, y: 0, z: 0 };
+  game.hud.setCores(3);
+  game.hud.setTime(134);
+  game.hud.setDeaths(1);
+  game.hud.setGravity(-1);
+  game.hud.setCaption('');
+  game.hud.showCard('lost', 'YOU FELL OUT OF THE SKY', 'CORES 3/8 · TIME 2:14', 'R to restart');
+  game.view.setSky('void');
+  game.camera = { pos: { x: 8, y: -46, z: 34 }, look: { x: 0, y: -2, z: 0 }, fov: 60 };
 }
 
 /**
- * Set `game` to the named scene (start, play or end; any other name is start), returning the best time
- * the screen shows.
+ * Stage one named scene on the game. Unknown names fall back to the cover, and the caller freezes
+ * whatever is on screen afterwards.
  */
 export function stageShot(name, game) {
-  game.reset();
-  if (name !== 'play' && name !== 'end') {
-    game.run.mode = MODE_TITLE;
-    return 0;
-  }
-  game.run.mode = MODE_PLAY;
-  play(game, 0.5, {});
-  // Walk to the column above the shallowest gem and dig down to its row, then tunnel to it.
-  const b = game.player.body;
-  const gems = game.world.state.gems.slice().sort((p, q) => p[1] - q[1] || Math.abs(p[0] - b.x) - Math.abs(q[0] - b.x));
-  const [gx, gy] = gems[0];
-  const side = gx > b.x ? 1 : -1;
-  for (let i = 0; i < 400 && Math.floor(game.player.body.x + 0.35) !== gx - side * 3; i += 1) play(game, 0.05, { move: side, jump: true });
-  play(game, 0.6, {});
-  digDown(game, Math.max(0, gy - Math.floor(game.player.body.y + 1.7) + 1));
-  tunnel(game, side, 4);
-  if (game.world.get(gx, gy) === GEM) game.digAt(gx, gy);
-  // Build a short stair back up: dirt, then sand on it, which holds; sand placed over the gap would drop.
-  game.run.slot = 0;
-  const px = Math.floor(game.player.body.x + 0.35) - side;
-  const py = Math.floor(game.player.body.y);
-  game.placeAt(px, py);
-  game.run.slot = 1;
-  game.placeAt(px, py - 1);
-  play(game, 1.2, {});
-  game.run.time += 71;
-  game.run.message = `Gem ${game.run.gems} of 6`;
-  if (name === 'end') {
-    // Head for the nearest lava pool and dig down into it, as a greedy digger does: the run ends in the lava.
-    let lavaX = -1;
-    for (let x = 0; x < game.world.width; x += 1) if (game.world.get(x, game.world.height - 3) === LAVA && (lavaX < 0 || Math.abs(x - game.player.body.x) < Math.abs(lavaX - game.player.body.x))) lavaX = x;
-    const way = lavaX > game.player.body.x ? 1 : -1;
-    for (let i = 0; i < 60 && (lavaX + 0.5 - (game.player.body.x + 0.375)) * way > 0.5; i += 1) tunnel(game, way, 1);
-    for (let i = 0; i < 60 && game.run.mode === MODE_PLAY; i += 1) digDown(game, 1);
-    game.run.time += 40;
-  }
-  return 0;
+  if (name === 'twist') twist(game);
+  else if (name === 'goal') goal(game);
+  else if (name === 'lost') lost(game);
+  else cover(game);
+  game.animTime = 3.2;
+  game.view.sync();
+  game.view.render(game);
 }
-

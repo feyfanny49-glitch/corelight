@@ -1,64 +1,115 @@
-// The digger: a box that walks, jumps and falls through the block grid, stopped by solid cells
-// on each axis in turn, and the reach test for which cell the mouse points at.
-import { LAVA, PLAYER } from './config.js';
+// player.js — the walker: a box that moves, jumps and falls under the world's two-way gravity.
+// CORELIGHT is a first-person voxel sandbox on floating sky islands.
+// The twist: F flips gravity, and every flip drops each block that nothing braces, so the islands rearrange under you.
+// The goal: mine the eight sky-cores and set them in the beacon's eight sockets to light it.
+// This file keeps the body out of the blocks it walks into and turns the camera angles into movement.
+// Jumping always pushes against the current gravity, so the same keys work while walking on a ceiling.
 
-export function createPlayer(world) {
-  const body = { x: 0, y: 0, vx: 0, vy: 0, onGround: false, facing: 1 };
+import { AIR_WALK, GRAVITY, JUMP, PLAYER, TERMINAL, WALK } from './config.js';
+import { clamp } from './math.js';
 
-  function spawn(x) {
-    body.x = x + 0.5 - PLAYER.width / 2;
-    body.y = world.topAt(x) - PLAYER.height - 0.01;
-    body.vx = 0;
-    body.vy = 0;
+export class Player {
+  constructor(world) {
+    this.world = world;
+    this.pos = { x: 0, y: 0, z: 0 };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.yaw = 0.78;
+    this.pitch = -0.1;
+    this.grounded = false;
+    this.coyote = 0;
+    this.bob = 0;
+    this.reset();
   }
 
-  function blocked(x, y) {
-    const x0 = Math.floor(x);
-    const x1 = Math.floor(x + PLAYER.width - 1e-4);
-    const y0 = Math.floor(y);
-    const y1 = Math.floor(y + PLAYER.height - 1e-4);
-    for (let cy = y0; cy <= y1; cy += 1) for (let cx = x0; cx <= x1; cx += 1) if (world.solid(cx, cy)) return true;
+  reset() {
+    this.pos = { x: -5.5, y: 1.01, z: 7.2 };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.yaw = 0.72;
+    this.pitch = -0.12;
+    this.grounded = false;
+    this.coyote = 0;
+    this.bob = 0;
+  }
+
+  eye() {
+    return { x: this.pos.x, y: this.pos.y + PLAYER.eye, z: this.pos.z };
+  }
+
+  /** Does the box at this position touch any solid block? */
+  blocked(x, y, z) {
+    const h = PLAYER.width / 2 - 0.002;
+    const x0 = Math.floor(x - h);
+    const x1 = Math.floor(x + h);
+    const z0 = Math.floor(z - h);
+    const z1 = Math.floor(z + h);
+    const y0 = Math.floor(y + 0.002);
+    const y1 = Math.floor(y + PLAYER.height - 0.002);
+    for (let bx = x0; bx <= x1; bx += 1) {
+      for (let by = y0; by <= y1; by += 1) {
+        for (let bz = z0; bz <= z1; bz += 1) {
+          if (this.world.solid(bx, by, bz)) return true;
+        }
+      }
+    }
     return false;
   }
 
-  /** Advance one step with `move` (-1, 0, 1) and `jump`; returns true when the body touches lava. */
-  function update(dt, move, jump) {
-    body.vx = move * PLAYER.speed;
-    if (move !== 0) body.facing = move;
-    if (jump && body.onGround) body.vy = -PLAYER.jump;
-    body.vy = Math.min(body.vy + PLAYER.gravity * dt, 30);
-
-    const nx = body.x + body.vx * dt;
-    if (!blocked(nx, body.y)) body.x = nx;
-    else body.vx = 0;
-
-    const ny = body.y + body.vy * dt;
-    body.onGround = false;
-    if (!blocked(body.x, ny)) body.y = ny;
-    else {
-      if (body.vy > 0) {
-        body.y = Math.floor(ny + PLAYER.height) - PLAYER.height - 0.001;
-        body.onGround = true;
-      } else body.y = Math.ceil(ny);
-      body.vy = 0;
+  update(dt, input) {
+    const g = this.world.gravity;
+    const sin = Math.sin(this.yaw);
+    const cos = Math.cos(this.yaw);
+    let wx = -sin * input.forward + cos * input.strafe;
+    let wz = -cos * input.forward - sin * input.strafe;
+    const len = Math.hypot(wx, wz);
+    if (len > 0.0001) {
+      wx /= len;
+      wz /= len;
     }
-    if (blocked(body.x, body.y)) body.y -= 1; // a block fell onto the player: step up out of it
-    const fx = Math.floor(body.x + PLAYER.width / 2);
-    const fy = Math.floor(body.y + PLAYER.height - 0.2);
-    return world.get(fx, fy) === LAVA || world.get(fx, fy + 1) === LAVA;
-  }
+    const speed = this.grounded ? WALK : AIR_WALK;
+    const grip = this.grounded ? 16 : 4.5;
+    const blend = Math.min(1, grip * dt);
+    this.vel.x += (wx * speed - this.vel.x) * blend;
+    this.vel.z += (wz * speed - this.vel.z) * blend;
 
-  /** Whether a cell is within reach of the player's middle. */
-  function reaches(cx, cy) {
-    const mx = body.x + PLAYER.width / 2;
-    const my = body.y + PLAYER.height / 2;
-    return Math.hypot(cx + 0.5 - mx, cy + 0.5 - my) <= PLAYER.reach;
-  }
+    this.coyote = this.grounded ? 0.12 : Math.max(0, this.coyote - dt);
+    if (input.jump && this.coyote > 0) {
+      this.vel.y = -g * JUMP;
+      this.coyote = 0;
+      this.grounded = false;
+    }
 
-  /** Whether a cell overlaps the player's box (no placing a block inside yourself). */
-  function overlaps(cx, cy) {
-    return cx + 1 > body.x && cx < body.x + PLAYER.width && cy + 1 > body.y && cy < body.y + PLAYER.height;
-  }
+    this.vel.y = clamp(this.vel.y + GRAVITY * g * dt, -TERMINAL, TERMINAL);
 
-  return { body, spawn, update, reaches, overlaps };
+    const dx = this.vel.x * dt;
+    this.pos.x += dx;
+    if (this.blocked(this.pos.x, this.pos.y, this.pos.z)) {
+      this.pos.x -= dx;
+      this.vel.x = 0;
+    }
+    const dz = this.vel.z * dt;
+    this.pos.z += dz;
+    if (this.blocked(this.pos.x, this.pos.y, this.pos.z)) {
+      this.pos.z -= dz;
+      this.vel.z = 0;
+    }
+
+    const dy = this.vel.y * dt;
+    const slices = Math.max(1, Math.ceil(Math.abs(dy) / 0.35));
+    const slice = dy / slices;
+    let hitY = false;
+    for (let i = 0; i < slices; i += 1) {
+      const was = this.pos.y;
+      this.pos.y += slice;
+      if (this.blocked(this.pos.x, this.pos.y, this.pos.z)) {
+        this.pos.y = was;
+        hitY = true;
+        break;
+      }
+    }
+    this.grounded = hitY && this.vel.y * g > 0;
+    if (hitY) this.vel.y = 0;
+
+    const moving = Math.hypot(this.vel.x, this.vel.z);
+    this.bob = this.grounded && moving > 0.8 ? this.bob + dt * 9.5 : Math.max(0, this.bob - dt * 6);
+  }
 }
