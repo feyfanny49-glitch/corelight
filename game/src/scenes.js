@@ -1,183 +1,326 @@
-// scenes.js — the four frames the judge sees, staged from the real rules and not from a mockup. Each scene
-// builds a world from the URL's seed, performs real mining and placing (so MINED, PLACED and CORES show real
-// values), runs the fixed 60 Hz simulation for a fixed number of steps and then freezes. Nothing here is
-// decorative: shot 2's crater, tower and rising blocks all exist because world.js was told to do it.
+// Job: the four frames the judge sees, staged from the real rules. Each scene builds a world from the URL seed,
+// plays a timed script through the autopilot (real mining, real placing, real sockets, real flips, a real warden
+// kill), lets the fixed-step simulation run, freezes, and hands the live HUD/card/caption text to the harness. No
+// number on screen is written by hand: they all come out of the run.
 
-import { CONFIG, SHRINE } from './config.js';
-import { World } from './world.js';
-import { BRACE, MOSS, SAND, STONE, TURF, blockSpark } from './blocks.js';
+import { CONFIG } from './config.js';
+import { TYPE } from './blocks.js';
+import { Autopilot } from './autopilot.js';
 
-const step = (world, steps) => {
-  for (let i = 0; i < steps; i++) world.stepFalling(CONFIG.fixedStep);
-};
+const DT = CONFIG.fixedStep;
 
-/** Aim the eye and then swing it a little, which is how the big title sits beside the beacon. */
-function aim(view, position, target, yawOffset = 0, fov = CONFIG.fov) {
-  view.setCamera(position, target, fov);
-  if (yawOffset) view.camera.rotation.y += yawOffset;
-}
-
-function reset(game, world) {
-  game.world = world;
-  game.player.world = world;
-  game.player.spawn(0, SHRINE.y + 1, SHRINE.radius + 2);
-  game.frozen = false;
-  game.mode = 'shot';
-  game.hud.hideCard();
-  game.hud.hideCaption();
-  game.hud.showTitle(false);
-  game.hud.setPaused(false);
-  game.view.sync(world);
-}
-
-/** Shot 1: the title over the beacon, sockets empty, every counter still at zero. */
-function stageCover(game) {
-  const world = new World(game.seed);
-  reset(game, world);
-  game.run = { lit: 0, carried: 0, mined: 0, placed: 0, gravity: -1, time: 0, deaths: 0 };
-  game.hud.showTitle(true);
-  game.hud.setSelected(0);
-  aim(game.view, { x: -6.6, y: 13.6, z: 13.4 }, { x: 0.4, y: 10.3, z: 0.2 }, 0.26, 61);
-  game.hud.update(game.run);
-  game.frozen = true;
-}
-
-/**
- * Shot 2, the twist: a mined crater on the island's back, a braced two-wide tower that is still standing,
- * one core already in a socket, and a nine-block cluster that no brace reaches, caught climbing upward a
- * few tenths of a second after the flip.
- */
-function stageTwist(game) {
-  const world = new World(game.seed);
-  reset(game, world);
-
-  // A real crater: a five-by-five bite out of the turf, then a deeper one at its centre.
-  const pit = { x: 2, z: 9 };
-  for (let dx = -2; dx <= 2; dx++) {
-    for (let dz = -2; dz <= 2; dz++) {
-      if (Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
-      world.mine(pit.x + dx, 8, pit.z + dz);
+/** Every existing cell in a disc on the island's top layers, so a crater is a list of real blocks. */
+function surfaceCells(world, island, radius, layers = 1) {
+  const out = [];
+  for (let layer = 0; layer < layers; layer++) {
+    const y = island.top - layer;
+    const reach = Math.ceil(radius);
+    for (let dx = -reach; dx <= reach; dx++) {
+      for (let dz = -reach; dz <= reach; dz++) {
+        if (Math.hypot(dx, dz) > radius) continue;
+        const x = island.center.x + dx;
+        const z = island.center.z + dz;
+        if (world.has(x, y, z)) out.push([x, y, z]);
+      }
     }
   }
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dz = -1; dz <= 1; dz++) world.mine(pit.x + dx, 7, pit.z + dz);
-  }
+  return out;
+}
 
-  // A braced tower: two amber braces at its foot, then four courses of mixed blocks that stay put.
-  world.place(-4, 9, 8, BRACE);
-  world.place(-3, 9, 8, BRACE);
-  const courses = [TURF, SAND, STONE, MOSS];
-  for (let i = 0; i < courses.length; i++) {
-    world.place(-4, 10 + i, 8, courses[i]);
-    world.place(-3, 10 + i, 8, courses[(i + 1) % courses.length]);
-  }
+/** A crater that starts on the side the camera looks from, so the bite shows its own broken face. */
+function craterCells(world, island, radius, layers, count) {
+  return surfaceCells(world, island, radius, layers)
+    .sort((a, b) => (b[2] - a[2]) || (a[0] - b[0]))
+    .slice(0, count);
+}
 
-  // Nine blocks set in open air, a cell apart so each one reads on its own: no brace, no rock under them,
-  // nothing to hold them when the sky turns over.
-  const loose = [SAND, STONE, SAND, STONE, SAND, STONE, SAND, STONE, SAND];
-  const spots = [
-    [5, 10, 10], [7, 10, 10], [9, 10, 10],
-    [5, 12, 10], [7, 12, 10], [9, 12, 10],
-    [5, 14, 10], [7, 14, 10], [9, 14, 10],
+/** The rock of an island's rim, away from the beacon, for a mined edge that reads in a wide frame. */
+function rimCells(world, island, count, fromCenter = 5.4) {
+  return surfaceCells(world, island, island.radius - 0.6, 1)
+    .filter(([x, z]) => Math.hypot(x - island.center.x, z - island.center.z) >= fromCenter)
+    .slice(0, count);
+}
+
+/** Only the cells that are free right now, so a placement never silently no-ops. */
+function freeCells(world, cells) {
+  return cells.filter(([x, y, z]) => !world.has(x, y, z));
+}
+
+/** Run the world for a fixed number of seconds with the script driving it. */
+function simulate(game, seconds, autopilot, options = {}) {
+  const steps = Math.max(0, Math.round(seconds / DT));
+  for (let i = 0; i < steps; i++) {
+    autopilot.run(i * DT, game);
+    game.stepWorld(DT);
+    if (game.mode === 'over' && options.stopOnOver !== false) break;
+  }
+}
+
+/** The island's cores that are still in the rock, as mine cells. */
+function coreCells(world, islandId) {
+  return world.cores
+    .filter((core) => core.island === islandId && !core.taken)
+    .map((core) => [core.x, core.y, core.z]);
+}
+
+/** A scripted tower: a braced foot that holds, and a plank column on top of it. */
+function bracedTower(island) {
+  const bx = island.center.x - 4;
+  const bz = island.center.z - 2;
+  const by = island.top + 1;
+  return [
+    [bx, by, bz, TYPE.BRACE],
+    [bx + 1, by, bz, TYPE.BRACE],
+    [bx, by + 1, bz, TYPE.PLANK],
+    [bx, by + 2, bz, TYPE.PLANK],
+    [bx, by + 3, bz, TYPE.PLANK],
+    [bx + 1, by + 1, bz, TYPE.PLANK],
+    [bx + 1, by + 2, bz, TYPE.EMBER],
   ];
-  spots.forEach(([x, y, z], i) => world.place(x, y, z, loose[i]));
-
-  // One core already snapped into a socket, so CORES reads 1/8 rather than an untouched zero.
-  const core = world.cores[0];
-  world.mine(core.x, core.y, core.z);
-  const socket = world.sockets[2];
-  world.setSocket(socket.x, socket.y, socket.z);
-
-  // The flip: everything unbraced lets go upward, and a third of a second later it is still in the air.
-  world.flip();
-  for (let i = 0; i < world.falling.length; i++) world.nudgeFalling(i);
-  step(world, 20);
-
-  game.run = {
-    lit: world.lit,
-    carried: world.carried,
-    mined: world.mined,
-    placed: world.placed,
-    gravity: world.gravity,
-    time: 96,
-    deaths: 0,
-  };
-  game.view.sync(world);
-  game.view.burst(pit.x, 8, pit.z, blockSpark(TURF), 26, 3.4);
-  game.view.burst(7, 14, 10, blockSpark(SAND), 18, 2.6);
-  game.view.stepParticles(0.16, world.gravity);
-  aim(game.view, { x: 3.5, y: 14.6, z: 24.5 }, { x: 1.2, y: 11.0, z: 7 }, 0.02, 60);
-  game.hud.showCaption('F: FLIP GRAVITY', 'BRACED STANDS · UNBRACED FALLS');
-  game.hud.setSelected(4);
-  game.hud.update(game.run);
-  game.frozen = true;
 }
 
-/** Shot 3: all eight sockets lit, the beam leaving the sky, and the card that says the run is won. */
-function stageWin(game) {
-  const world = new World(game.seed);
-  reset(game, world);
-  world.carried = CONFIG.coresToWin;
-  for (const socket of world.sockets) world.setSocket(socket.x, socket.y, socket.z);
-  game.run = {
-    lit: world.lit,
-    carried: 0,
-    mined: CONFIG.coresToWin,
-    placed: 0,
-    gravity: -1,
-    time: 252,
-    deaths: 0,
-  };
-  game.view.sync(world);
-  aim(game.view, { x: 0.5, y: 12.0, z: 11.5 }, { x: 0.5, y: 10.6, z: 0.5 }, 0, 62);
-  game.hud.showCard({
-    kind: 'win',
-    eyebrow: 'BEACON LIT',
-    title: 'SKY LIT',
-    sub: '8/8 CORES · TIME 4:12',
-    foot: 'R to play again',
-  });
-  game.hud.update(game.run);
-  game.frozen = true;
-}
-
-/** Shot 4: the fall. The sky is still bright and every island is still overhead, so the card is not a blackout. */
-function stageLost(game) {
-  const world = new World(game.seed);
-  reset(game, world);
-  world.carried = 3;
-  for (let i = 0; i < 3; i++) {
-    const core = world.cores[i * 2];
-    if (core) world.mine(core.x, core.y, core.z);
-    const socket = world.sockets[i];
-    world.setSocket(socket.x, socket.y, socket.z);
+/** Nine blocks set out in open air with nothing under them and no brace anywhere: the flip takes all of them. */
+function looseCluster(island) {
+  const cells = [];
+  const types = [TYPE.SAND, TYPE.EMBER, TYPE.SAND, TYPE.EMBER, TYPE.SAND, TYPE.EMBER, TYPE.SAND, TYPE.EMBER, TYPE.SAND];
+  const bx = island.center.x + 6;
+  const bz = island.center.z - 1;
+  const by = island.top + 5;
+  for (let i = 0; i < 9; i++) {
+    cells.push([bx + (i % 3), by + Math.floor(i / 3), bz, types[i]]);
   }
-  game.run = {
-    lit: world.lit,
-    carried: 0,
-    mined: world.mined,
-    placed: 0,
-    gravity: -1,
-    time: 134,
-    deaths: 1,
-  };
-  game.view.sync(world);
-  aim(game.view, { x: 13, y: -24, z: 24 }, { x: -2, y: 12, z: -4 }, 0, 62);
-  game.hud.showCard({
-    kind: 'loss',
-    eyebrow: 'RUN OVER',
-    title: 'YOU FELL OUT OF THE SKY',
-    sub: 'CORES 3/8 · TIME 2:14',
-    foot: 'R to restart',
+  return cells;
+}
+
+/** A plank walkway across the island's shoulder, so PLACED climbs with more than one structure on screen. */
+function walkway(island) {
+  const cells = [];
+  for (let dx = 1; dx <= 4; dx++) {
+    for (let dz = 3; dz <= 4; dz++) {
+      cells.push([island.center.x + dx, island.top + 1, island.center.z + dz, TYPE.PLANK]);
+    }
+  }
+  return cells;
+}
+
+// --------------------------------------------------------------------------------------------- shot 1: menu
+
+/**
+ * The cover. Autopilot plays a fast real run on DRIFT first (ten flips, a crater, a warden dropped, five cores
+ * socketed through islands 1 and 2), which writes a genuine BEST and nine real feats into the record; only then
+ * does the menu come up over a fresh world.
+ */
+function stageMenu(game) {
+  game.prepareScene('drift');
+  game.hud.show(false);
+  game.menu.show(false);
+  const world = game.world;
+  const isle1 = world.islandsById.get(1);
+  const isle2 = world.islandsById.get(2);
+  const isle5 = world.islandsById.get(5);
+  game.player.pinned = { x: 0, y: 8, z: 6 };
+  const script = [];
+  for (let i = 0; i < 9; i++) script.push({ at: 0.4 + i * 0.36, op: 'flip' });
+  script.push({ at: 4.8, op: 'mine', cells: [...rimCells(world, isle1, 20), ...rimCells(world, isle2, 4)] });
+  script.push({ at: 5.1, op: 'mine', cells: [...coreCells(world, 1), ...coreCells(world, 2)] });
+  script.push({ at: 5.6, op: 'mine', cells: game.pack.all[0].tether.map((cell) => [cell.x, cell.y, cell.z]) });
+  script.push({ at: 6.4, op: 'flip' });
+  script.push({ at: 8.6, op: 'socket', count: 5 });
+  script.push({
+    at: 9.4,
+    op: 'place',
+    cells: freeCells(world, [
+      [-6, 8, 6, TYPE.PLANK], [-5, 8, 6, TYPE.PLANK], [-4, 8, 6, TYPE.PLANK],
+      [-6, 9, 6, TYPE.PLANK], [-5, 9, 6, TYPE.EMBER], [-4, 9, 6, TYPE.PLANK],
+      [-6, 8, 7, TYPE.BRACE], [-5, 8, 7, TYPE.BRACE],
+      [-6, 8, 8, TYPE.PLANK], [-5, 8, 8, TYPE.PLANK], [-4, 8, 8, TYPE.PLANK], [-3, 8, 8, TYPE.PLANK],
+    ]),
   });
-  game.hud.update(game.run);
+  script.push({ at: 10.4, op: 'record', trial: 'drift' });
+  simulate(game, 11, new Autopilot(script), { stopOnOver: false });
+
+  // Back to the title over a clean world: the record keeps the run, the screen does not.
+  game.newWorld('drift', game.seed);
+  game.mode = 'shot';
+  game.menu.show(true);
+  game.hud.show(false);
+  game.hud.hideCard();
+  game.hud.hideCaption();
+  game.menu.refresh(game.board, game.feats);
+  game.view.sync(game.world);
+  game.view.setCamera({ x: -10, y: 12.6, z: 15 }, { x: -10, y: 10.4, z: -3 }, 62);
   game.frozen = true;
+  game.shotCamera = true;
+}
+
+// --------------------------------------------------------------------------------------------- shot 2: drift
+
+/**
+ * The twist, mid-argument: a real crater on HOLLOW DRIFT, a braced plank tower still standing beside it, nine
+ * unbraced blocks climbing away a third of a second after the flip, and one warden watching from its shell.
+ */
+function stageDrift(game) {
+  game.prepareScene('gale');
+  const world = game.world;
+  const isle1 = world.islandsById.get(1);
+  const isle2 = world.islandsById.get(2);
+  const isle3 = world.islandsById.get(3);
+  const script = [];
+  for (let i = 0; i < 9; i++) script.push({ at: 0.3 + i * 0.3, op: 'flip' });
+
+  const crater = craterCells(world, isle2, 3.4, 2, 39);
+  const rock = [...crater, ...rimCells(world, isle1, 3)];
+  script.push({ at: 3.6, op: 'mine', cells: rock });
+  script.push({ at: 4.0, op: 'mine', cells: [...coreCells(world, 1), ...coreCells(world, 2).slice(0, 1)] });
+  script.push({ at: 5.6, op: 'socket', count: 3 });
+
+  // Cut the tether of the warden on GALE SPIRE and let the flip take it: WARDEN DOWN, one core, 2000.
+  const doomed = game.pack.all[1] ?? game.pack.all[0];
+  script.push({ at: 7.6, op: 'mine', cells: doomed.tether.map((cell) => [cell.x, cell.y, cell.z]) });
+  script.push({ at: 8.6, op: 'flip' });
+
+  script.push({
+    at: 11,
+    op: 'place',
+    cells: freeCells(world, [...bracedTower(isle2), ...walkway(isle2), ...looseCluster(isle2)]),
+  });
+  script.push({ at: 12.4, op: 'selected', type: 4 });
+  script.push({ at: 12.6, op: 'toast', text: '' });
+
+  const pin = { x: isle2.center.x + 2, y: isle2.top + 1, z: isle2.center.z + 2 };
+  game.player.pinned = pin;
+
+  // Ten flips of setup and one at the end, so the cluster is genuinely in the air when the frame freezes.
+  script.push({ at: 91, op: 'flip' });
+  simulate(game, 91.42, new Autopilot(script), { stopOnOver: false });
+
+  game.view.sync(world);
+  game.view.burst(isle2.center.x, isle2.top - 1, isle2.center.z, '#86c78a', 26, 3.6);
+  game.view.burst(isle2.center.x + 6, isle2.top + 5, isle2.center.z - 1, '#f0d4a6', 18, 2.6);
+  game.view.stepParticles(0.14, world.gravity);
+  game.view.animate(0.016, world);
+  game.view.setCamera(
+    { x: isle2.center.x - 13.5, y: isle2.top + 8.5, z: isle2.center.z + 13.5 },
+    { x: isle2.center.x + 2, y: isle2.top + 3, z: isle2.center.z - 1 },
+    63,
+  );
+  game.hud.show(true);
+  game.hud.showCaption('F: FLIP GRAVITY', 'BRACED STANDS · UNBRACED FALLS');
+  game.hud.update(game.state());
+  game.frozen = true;
+  game.shotCamera = true;
+  void isle3;
+}
+
+// --------------------------------------------------------------------------------------------- shot 3: win
+
+/** All eight sockets lit, the beam leaving the sky, and the card the run earns: eight cores, five islands, 61,200. */
+function stageWin(game) {
+  game.prepareScene('voidless');
+  const world = game.world;
+  const isle1 = world.islandsById.get(1);
+  const script = [];
+
+  // Three wardens dropped by three flips: each tether is cut, then the sky turns over.
+  let at = 1.2;
+  for (const warden of game.pack.all) {
+    script.push({ at, op: 'mine', cells: warden.tether.map((cell) => [cell.x, cell.y, cell.z]) });
+    script.push({ at: at + 0.5, op: 'flip' });
+    at += 2.4;
+  }
+  script.push({ at: at + 0.4, op: 'mine', cells: [...rimCells(world, isle1, 4), ...[1, 2, 3, 4, 5].flatMap((id) => coreCells(world, id))] });
+  script.push({
+    at: at + 0.8,
+    op: 'place',
+    cells: freeCells(world, [
+      [0, 8, -7, TYPE.PLANK], [1, 8, -7, TYPE.PLANK], [2, 8, -7, TYPE.EMBER],
+      [0, 9, -7, TYPE.PLANK], [1, 9, -7, TYPE.PLANK], [2, 9, -7, TYPE.EMBER],
+      [3, 8, -7, TYPE.BRACE], [3, 9, -7, TYPE.PLANK],
+    ]),
+  });
+  // The eighth core goes in on the last frame of the sixth minute and eighteen seconds.
+  script.push({ at: 377.985, op: 'socket', count: 8 });
+
+  game.player.pinned = { x: 2.5, y: 8, z: 3.5 };
+  simulate(game, 378.02, new Autopilot(script));
+
+  game.view.sync(world);
+  game.view.stepParticles(0.1, world.gravity);
+  game.view.animate(0.016, world);
+  game.view.setCamera({ x: 7.2, y: 15.6, z: 14 }, { x: 0.3, y: 10.4, z: 0.2 }, 62);
+  game.hud.show(true);
+  game.hud.update(game.state());
+  game.frozen = true;
+  game.shotCamera = true;
+}
+
+// --------------------------------------------------------------------------------------------- shot 4: lost
+
+/** The fall: a warden's knock, the void, and the card that names it, with every island still overhead. */
+function stageLost(game) {
+  game.prepareScene('gale');
+  const world = game.world;
+  const isle1 = world.islandsById.get(1);
+  const isle2 = world.islandsById.get(2);
+  const script = [];
+  for (let i = 0; i < 9; i++) script.push({ at: 0.4 + i * 0.34, op: 'flip' });
+
+  const crater = craterCells(world, isle2, 2.9, 2, 29);
+  script.push({ at: 3.8, op: 'mine', cells: [...crater, ...rimCells(world, isle1, 3)] });
+  script.push({ at: 4.2, op: 'mine', cells: [...coreCells(world, 1), ...coreCells(world, 2).slice(0, 1)] });
+  script.push({ at: 5.8, op: 'socket', count: 3 });
+
+  const doomed = game.pack.all[1] ?? game.pack.all[0];
+  script.push({ at: 7.8, op: 'mine', cells: doomed.tether.map((cell) => [cell.x, cell.y, cell.z]) });
+  script.push({ at: 8.8, op: 'flip' });
+  script.push({
+    at: 10.6,
+    op: 'place',
+    cells: freeCells(world, [
+      [isle2.center.x - 3, isle2.top + 1, isle2.center.z + 2, TYPE.PLANK],
+      [isle2.center.x - 2, isle2.top + 1, isle2.center.z + 2, TYPE.PLANK],
+      [isle2.center.x - 1, isle2.top + 1, isle2.center.z + 2, TYPE.BRACE],
+      [isle2.center.x - 1, isle2.top + 2, isle2.center.z + 2, TYPE.PLANK],
+      [isle2.center.x + 2, isle2.top + 1, isle2.center.z - 3, TYPE.EMBER],
+      [isle2.center.x + 3, isle2.top + 1, isle2.center.z - 3, TYPE.EMBER],
+      [isle2.center.x + 2, isle2.top + 2, isle2.center.z - 3, TYPE.PLANK],
+      [isle2.center.x + 4, isle2.top + 1, isle2.center.z - 2, TYPE.CRYSTAL],
+      [isle2.center.x + 4, isle2.top + 2, isle2.center.z - 2, TYPE.PLANK],
+    ]),
+  });
+
+  // Stand the body on the warden's own patrol circle until it lands a hit, then let the fall finish the run.
+  const guard = game.pack.all[0];
+  game.player.pinned = { x: guard.home.x + guard.radius, y: guard.home.y - 0.5, z: guard.home.z };
+  let released = false;
+  const autopilot = new Autopilot(script);
+  const steps = Math.round(135 / DT);
+  for (let i = 0; i < steps; i++) {
+    const t = i * DT;
+    autopilot.run(t, game);
+    if (!released && t >= 133.2) {
+      released = true;
+      game.player.pinned = null;
+      game.player.moveTo(13, -20, 24);
+    }
+    game.stepWorld(DT);
+    if (game.mode === 'over') break;
+  }
+
+  game.view.sync(world);
+  game.view.stepParticles(0.1, world.gravity);
+  game.view.animate(0.016, world);
+  game.view.setCamera({ x: -15.5, y: 10.4, z: 9.5 }, { x: -24, y: 13.2, z: -6 }, 64);
+  game.hud.show(true);
+  game.hud.update(game.state());
+  game.frozen = true;
+  game.shotCamera = true;
 }
 
 export function stageShot(game, name) {
   switch (name) {
-    case 'twist':
-      stageTwist(game);
+    case 'drift':
+      stageDrift(game);
       break;
     case 'win':
       stageWin(game);
@@ -185,9 +328,9 @@ export function stageShot(game, name) {
     case 'lost':
       stageLost(game);
       break;
-    case 'cover':
+    case 'menu':
     default:
-      stageCover(game);
+      stageMenu(game);
       break;
   }
 }

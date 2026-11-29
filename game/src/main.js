@@ -1,401 +1,550 @@
-// main.js — the entry point: builds the view, world, body and overlay, wires the keyboard and mouse, and
-// runs one fixed 60 Hz step behind an accumulator so physics is identical in play and in a staged frame.
-// A ?shot=<name>&seed=<n> URL skips the title, stages that scene, freezes the simulation and publishes
-// window.__shotFacts plus window.__shotReady for the screenshot harness.
+// Job: the thin spine. Reads the URL (a normal visit starts at the menu, ?shot= hands control to scenes.js), builds
+// the world, player, wardens, view, HUD, menu, sound and score, runs the fixed 60 Hz simulation with the real input,
+// and turns world events into score, sound, toasts and feat unlocks. Win and loss cards, pause, restart and the shot
+// handshake (window.__shotReady / __shotFacts) all live here.
 
-import { Vector3 } from 'three';
 import { CONFIG, SHRINE } from './config.js';
-import { HOTBAR, SOCKET, blockSpark } from './blocks.js';
+import { sparkOf } from './blocks.js';
 import { World } from './world.js';
 import { Player } from './player.js';
+import { WardenPack } from './wardens.js';
 import { View } from './render.js';
 import { Hud } from './hud.js';
+import { Menu } from './menu.js';
 import { Sound } from './audio.js';
+import { ScoreBoard } from './score.js';
+import { FeatBook } from './feats.js';
+import { TrialBoard, trialById } from './trials.js';
+import { formatClock, formatScore } from './math.js';
 import { stageShot } from './scenes.js';
-import { clock, clamp } from './math.js';
 
-const params = new URLSearchParams(window.location.search);
-const shotName = params.get('shot');
+const DT = CONFIG.fixedStep;
 
-class Game {
+class Corelight {
   constructor() {
-    this.view = new View(document.getElementById('game'));
-    this.view.resize(window.innerWidth || 1280, window.innerHeight || 800);
+    this.canvas = document.getElementById('game');
+    this.board = new TrialBoard();
+    this.feats = new FeatBook();
+    this.score = new ScoreBoard();
     this.hud = new Hud();
-    this.audio = new Sound();
-    this.seed = Number(params.get('seed') || 7) || 7;
-    this.shotName = shotName;
-    this.mode = 'title';
-    this.frozen = false;
-    this.paused = false;
-    this.selected = 0;
-    this.keys = new Set();
-    this.yaw = 0;
-    this.pitch = -0.08;
+    this.sound = new Sound();
+    this.view = new View(this.canvas);
+    this.menu = new Menu({
+      start: () => this.startRun(this.board.selected),
+      pick: (id) => this.pickTrial(id),
+    });
+    this.seed = 7;
+    this.trial = trialById(this.board.selected);
+    this.clock = 0;
     this.accum = 0;
-    this.last = performance.now();
-    this.ready = false;
-    this.mineCooldown = 0;
-    this.dir = new Vector3();
-    this.run = { lit: 0, carried: 0, mined: 0, placed: 0, gravity: -1, time: 0, deaths: 0 };
-    this.world = new World(this.seed);
-    this.player = new Player(this.world);
-    this.bind();
-    this.hud.setSelected(0);
-    this.hud.update(this.run);
+    this.last = 0;
+    this.mode = 'menu';
+    this.paused = false;
+    this.silent = false;
+    this.shotMode = false;
+    this.shotReady = false;
+    this.shotFrames = 0;
+    this.frozen = false;
+    this.input = { forward: 0, right: 0, jump: 0 };
+    this.menuAngle = 0.7;
+    this.lastHit = -1;
+    this.bindInput();
+  }
 
+  // ------------------------------------------------------------------ boot and scenes
+
+  boot() {
+    const params = new URLSearchParams(window.location.search);
+    this.shotName = params.get('shot');
+    const seed = Number(params.get('seed'));
+    if (Number.isFinite(seed) && seed > 0) this.seed = seed;
+    const trial = params.get('trial');
+    if (trial) this.board.select(trial);
+    this.view.resize(window.innerWidth || 1280, window.innerHeight || 800);
+    this.menu.refresh(this.board, this.feats);
     if (this.shotName) {
+      this.shotMode = true;
       stageShot(this, this.shotName);
-      this.frozen = true;
     } else {
-      this.titleShot();
+      this.enterMenu();
     }
-    this.view.render();
-    requestAnimationFrame((time) => this.frame(time));
+    this.last = performance.now();
+    requestAnimationFrame((now) => this.loop(now));
   }
 
-  // ---------------------------------------------------------------- title and runs
-
-  titleShot() {
-    this.view.sync(this.world);
-    this.view.setCamera({ x: -6.6, y: 13.6, z: 13.4 }, { x: 0.4, y: 10.3, z: 0.2 }, 61);
-    this.view.camera.rotation.y += 0.26;
-    this.hud.showTitle(true);
-    this.frozen = false;
-  }
-
-  startRun(seed) {
-    this.seed = seed ?? 11 + Math.floor(Math.random() * 9000);
-    this.world = new World(this.seed);
-    this.player = new Player(this.world);
-    this.player.spawn(0, SHRINE.y + 1, SHRINE.radius + 2.2);
-    this.yaw = 0;
-    this.pitch = -0.06;
-    this.mode = 'play';
-    this.paused = false;
-    this.frozen = false;
-    this.accum = 0;
-    this.mineCooldown = 0;
-    this.run = { lit: 0, carried: 0, mined: 0, placed: 0, gravity: -1, time: 0, deaths: this.run.deaths };
-    this.hud.showTitle(false);
+  enterMenu() {
+    this.mode = 'menu';
+    this.silent = false;
+    this.newWorld(this.board.selected, this.seed);
+    this.menuAngle = 0.7;
+    this.menu.show(true);
+    this.menu.refresh(this.board, this.feats);
+    this.hud.show(false);
     this.hud.hideCard();
     this.hud.hideCaption();
     this.hud.setPaused(false);
-    this.hud.hint('left click: mine · right click: place · F: flip gravity');
-    this.view.clearParticles();
+  }
+
+  /** Setup shared by all four staged frames: fresh world for the trial, no menu, no sound, HUD on. */
+  prepareScene(trialId) {
+    this.shotMode = true;
+    this.silent = true;
+    this.sound.enabled = false;
+    this.board.select(trialId);
+    this.newWorld(trialId, this.seed);
+    this.mode = 'shot';
+    this.menu.show(false);
+    this.hud.show(true);
+    this.hud.hideCard();
+    this.hud.hideCaption();
+    this.hud.select(0);
+    this.frozen = false;
+  }
+
+  newWorld(trialId, seed) {
+    this.trial = trialById(trialId);
+    this.seed = seed ?? this.seed;
+    this.islandLabel = 'LANTERN ROCK';
+    this.world = new World(this.seed);
+    this.player = new Player(this.world);
+    this.pack = new WardenPack(this.world, this.trial);
+    this.world.wardens = this.pack.all;
+    this.score.reset();
+    this.clock = 0;
+    this.accum = 0;
+    this.input = { forward: 0, right: 0, jump: 0 };
     this.view.sync(this.world);
-    this.applyRun();
-    this.hud.update(this.run);
-    this.updateCamera();
-    this.audio.unlock();
+    this.world.dirty = false;
   }
 
-  applyRun() {
-    const world = this.world;
-    this.run.lit = world.lit;
-    this.run.carried = world.carried;
-    this.run.mined = world.mined;
-    this.run.placed = world.placed;
-    this.run.gravity = world.gravity;
+  pickTrial(id) {
+    this.board.select(id);
+    this.menu.refresh(this.board, this.feats);
+    this.sound.click();
   }
 
-  // ---------------------------------------------------------------- the flip and the ends
+  // ------------------------------------------------------------------ run flow
 
-  flip() {
-    const dropped = this.world.flip();
-    this.applyRun();
-    this.view.sync(this.world);
-    this.hud.flash();
-    this.audio.play(this.world.gravity > 0 ? 'flipUp' : 'flipDown');
-    this.hud.toast(dropped > 0 ? `${dropped} BLOCKS LET GO` : 'GRAVITY FLIPPED');
-    this.hud.update(this.run);
+  startRun(trialId) {
+    this.board.select(trialId);
+    this.mode = 'play';
+    this.silent = false;
+    this.frozen = false;
+    this.newWorld(trialId, this.seed);
+    this.menu.show(false);
+    this.hud.show(true);
+    this.hud.hideCard();
+    this.hud.hideCaption();
+    this.hud.setPaused(false);
+    this.paused = false;
+    this.player.moveTo(SHRINE.spawn.x, SHRINE.spawn.y, SHRINE.spawn.z);
+    this.hud.update(this.state());
+    this.hud.toast(`${this.trial.name} · SOCKET 8 CORES`);
+    this.sound.click();
+    this.lockPointer();
   }
 
-  win() {
+  restart() {
+    const trial = this.trial ? this.trial.id : this.board.selected;
+    this.startRun(trial);
+  }
+
+  togglePause() {
     if (this.mode !== 'play') return;
-    this.mode = 'win';
-    this.frozen = true;
-    this.view.sync(this.world);
+    this.paused = !this.paused;
+    this.hud.setPaused(this.paused);
+    if (!this.paused) this.lockPointer();
+  }
+
+  lockPointer() {
+    if (this.shotMode) return;
+    try {
+      const result = this.canvas.requestPointerLock?.();
+      if (result && typeof result.catch === 'function') result.catch(() => {});
+    } catch {
+      /* a browser that refuses pointer lock still plays with the keyboard and clicks */
+    }
+  }
+
+  toggleSound() {
+    const on = this.sound.toggle();
+    this.hud.toast(on ? 'SOUND ON' : 'SOUND OFF');
+  }
+
+  // ------------------------------------------------------------------ one fixed step
+
+  stepWorld(dt) {
+    if (!this.world) return;
+    if (this.mode === 'over') return;
+    const wasGrounded = this.player.grounded;
+    const input = this.mode === 'play' ? this.input : { forward: 0, right: 0, jump: 0 };
+    this.player.update(dt, input);
+    this.pack.update(dt, this.player, { hit: () => this.onWardenHit() });
+    this.world.stepFalling(dt);
+    this.clock += dt;
+    // The HUD keeps naming the island the body last stood on, even after it has fallen past them all.
+    if (this.player.grounded) {
+      const under = this.world.islandAt(this.player.pos.x, this.player.pos.z, this.player.pos.y);
+      if (under) this.islandLabel = under.name;
+    }
+    if (!wasGrounded && this.player.grounded && this.world.carried === 0) this.world.breakChain('landed');
+    this.consumeEvents(this.silent);
+    const y = this.player.pos.y;
+    if (y < CONFIG.voidY || y > CONFIG.skyCeiling + 10) {
+      this.lose(this.player.hitBy === 'warden' ? 'warden' : 'void');
+      return;
+    }
+    if (this.world.won) this.finish();
+  }
+
+  onWardenHit() {
+    if (this.clock - this.lastHit < 0.5) return;
+    this.lastHit = this.clock;
+    if (this.silent) return;
+    this.sound.wardenHit();
+    this.hud.flash();
+  }
+
+  // ------------------------------------------------------------------ events into score, sound, feats
+
+  consumeEvents(silent) {
+    if (!this.world) return;
+    for (const event of this.world.drainEvents()) {
+      switch (event.type) {
+        case 'mine':
+          this.score.mine();
+          if (!silent) {
+            this.sound.mine(event.block);
+            this.view.burst(event.x, event.y, event.z, sparkOf(event.block), 12, 4.4);
+          }
+          break;
+        case 'place':
+          this.score.place();
+          if (!silent) this.sound.place();
+          break;
+        case 'flip':
+          this.pack.onFlip();
+          if (!silent) {
+            this.sound.flip();
+            this.hud.flash();
+            if (event.dropped > 0) this.hud.toast(`${event.dropped} BLOCKS UNBRACED`);
+          }
+          break;
+        case 'socket':
+          this.score.socket(event.chain);
+          if (!silent) {
+            this.sound.socket(event.chain);
+            this.hud.toast(`SOCKET ${event.lit}/8 · CHAIN x${event.chain}`);
+          }
+          break;
+        case 'core-mined':
+          if (!silent) this.hud.toast(`+1 CORE · ${event.carried} IN HAND`);
+          break;
+        case 'core-awarded':
+          if (!silent) this.hud.toast('WARDEN CORE IN HAND');
+          break;
+        case 'core-return':
+          if (!silent) this.hud.toast('CORE DRIFTED BACK TO THE ROCK');
+          break;
+        case 'island':
+          this.score.island(event.name);
+          this.board.markIslandCleared(event.island);
+          if (!silent) this.hud.toast(`${event.name} CLEARED`);
+          break;
+        case 'warden-down':
+          this.score.warden();
+          if (!silent) {
+            this.sound.wardenDown();
+            this.hud.toast('WARDEN DOWN · +1 CORE · +2000');
+          }
+          break;
+        case 'warden-unmoored':
+          if (!silent) this.hud.toast('WARDEN UNMOORED — FLIP THE SKY');
+          break;
+        case 'death':
+          this.score.death();
+          break;
+        case 'collapse':
+          if (!silent && event.count >= 4) this.hud.toast(`${event.count} BLOCKS LET GO`);
+          break;
+        default:
+          break;
+      }
+    }
+    this.checkFeats();
+  }
+
+  checkFeats() {
+    const fresh = this.feats.check({ ...this.world.stats(), score: this.score.score });
+    if (fresh.length === 0) return;
+    if (!this.silent) {
+      this.hud.toast(`FEAT · ${fresh[0].name}`);
+      this.sound.feat();
+    }
+    if (this.menu && this.mode === 'menu') this.menu.refresh(this.board, this.feats);
+  }
+
+  // ------------------------------------------------------------------ cards
+
+  finish() {
+    if (this.mode === 'over') return;
+    this.mode = 'over';
+    // The clock pays back whole seconds, so the card reads 6:18 and not 6:18.016.
+    const seconds = Math.floor(this.clock);
+    this.score.finish(seconds);
+    const best = this.board.record(this.trial.id, this.score.score);
+    const islands = this.world.islandsCleared;
     this.hud.showCard({
       kind: 'win',
       eyebrow: 'BEACON LIT',
       title: 'SKY LIT',
-      sub: `8/8 CORES · TIME ${clock(this.run.time)}`,
+      sub: `${this.world.socketed}/8 CORES · ${islands} ISLANDS · SCORE ${formatScore(this.score.score)} · TIME ${formatClock(seconds)}`,
       foot: 'R to play again',
+      best: best ? `NEW BEST · ${formatScore(this.score.score)}` : '',
     });
-    this.hud.toast('8/8 — THE SKY IS LIT');
-    this.audio.play('win');
+    this.hud.update(this.state());
+    if (!this.silent) this.sound.win();
+    this.menu.refresh(this.board, this.feats);
     if (document.pointerLockElement) document.exitPointerLock();
   }
 
-  die() {
-    if (this.mode !== 'play') return;
-    this.mode = 'lost';
-    this.frozen = true;
-    this.run.deaths += 1;
+  lose(cause) {
+    if (this.mode === 'over') return;
+    this.world.die(cause);
+    this.consumeEvents(this.silent);
+    this.mode = 'over';
+    this.board.record(this.trial.id, this.score.score);
+    const islandIndex = Math.min(CONFIG.islandCount, this.world.islandsCleared + 1);
     this.hud.showCard({
       kind: 'loss',
       eyebrow: 'RUN OVER',
-      title: 'YOU FELL OUT OF THE SKY',
-      sub: `CORES ${this.run.lit}/8 · TIME ${clock(this.run.time)}`,
-      foot: 'R to restart',
+      title: cause === 'warden' ? 'THE WARDEN TOOK THE SKY' : 'YOU FELL OUT OF THE SKY',
+      sub: `CORES ${this.world.socketed}/8 · ISLAND ${islandIndex}/5 · SCORE ${formatScore(this.score.score)} · TIME ${formatClock(this.clock)}`,
+      foot: 'R to retry',
     });
-    this.audio.play('lose');
+    this.hud.update(this.state());
+    if (!this.silent) this.sound.lose();
+    this.menu.refresh(this.board, this.feats);
     if (document.pointerLockElement) document.exitPointerLock();
   }
 
-  // ---------------------------------------------------------------- interaction
+  // ------------------------------------------------------------------ the live state the HUD reads
 
-  cast() {
-    const camera = this.view.camera;
-    const dir = camera.getWorldDirection(this.dir);
-    const ox = camera.position.x;
-    const oy = camera.position.y;
-    const oz = camera.position.z;
-    let prev = null;
-    for (let t = 0; t <= CONFIG.reach; t += CONFIG.rayStep) {
-      const x = Math.floor(ox + dir.x * t);
-      const y = Math.floor(oy + dir.y * t);
-      const z = Math.floor(oz + dir.z * t);
-      if (this.world.solid(x, y, z)) return { x, y, z, type: this.world.at(x, y, z), prev };
-      prev = { x, y, z };
-    }
-    return null;
-  }
-
-  /** The empty cell on the face we are looking at: one step back along the ray from the hit block. */
-  castFace(hit) {
-    const dir = this.dir;
-    const cx = hit.x + 0.5;
-    const cy = hit.y + 0.5;
-    const cz = hit.z + 0.5;
-    for (let back = 0.52; back <= 0.94; back += 0.14) {
-      const x = Math.floor(cx - dir.x * back);
-      const y = Math.floor(cy - dir.y * back);
-      const z = Math.floor(cz - dir.z * back);
-      if (x === hit.x && y === hit.y && z === hit.z) continue;
-      if (!this.world.solid(x, y, z)) return { x, y, z };
-    }
-    return null;
-  }
-
-  overlapsBody(cell) {
-    const hw = CONFIG.playerWidth / 2;
-    const p = this.player;
-    return cell.x + 1 > p.x - hw && cell.x < p.x + hw
-      && cell.y + 1 > p.y && cell.y < p.y + CONFIG.playerHeight
-      && cell.z + 1 > p.z - hw && cell.z < p.z + hw;
-  }
-
-  mineAt(target) {
-    const result = this.world.mine(target.x, target.y, target.z);
-    if (!result) return;
-    if (result.refused) {
-      this.hud.toast('THE BEACON HOLDS');
-      this.audio.play('place');
-      return;
-    }
-    this.applyRun();
-    this.view.sync(this.world);
-    this.view.burst(target.x, target.y, target.z, blockSpark(result.type), 14, 4.2);
-    this.audio.play(result.core ? 'core' : 'break');
-    if (result.core) this.hud.toast(`CORE LOOSE · carried ${this.world.carried}`);
-    this.hud.update(this.run);
-  }
-
-  useAt(target) {
-    if (target.type === SOCKET) {
-      const lit = this.world.setSocket(target.x, target.y, target.z);
-      if (lit < 0) {
-        this.hud.toast(this.world.carried > 0 ? 'MINE A CORE FIRST' : 'NO CORE CARRIED');
-        return;
-      }
-      this.applyRun();
-      this.view.sync(this.world);
-      this.hud.toast(`+1 CORE ${lit}/8`);
-      this.hud.flash();
-      this.audio.play('socket');
-      this.hud.update(this.run);
-      if (this.world.won) this.win();
-      return;
-    }
-    const cell = this.castFace(target);
-    if (!cell) return;
-    if (this.overlapsBody(cell)) return;
-    const type = HOTBAR[this.selected];
-    if (!this.world.place(cell.x, cell.y, cell.z, type)) return;
-    this.applyRun();
-    this.view.sync(this.world);
-    this.view.burst(cell.x, cell.y, cell.z, blockSpark(type), 6, 2.2);
-    this.audio.play('place');
-    this.hud.update(this.run);
-  }
-
-  useButton(button) {
-    const hit = this.cast();
-    if (!hit) return;
-    if (button === 0) this.mineAt(hit);
-    else this.useAt(hit);
-  }
-
-  bind() {
-    const canvas = this.view.canvas;
-
-    window.addEventListener('keydown', (event) => {
-      if (event.code === 'Space') event.preventDefault();
-      if (this.mode === 'shot') return;
-      this.keys.add(event.code);
-      if (event.code === 'KeyF' && this.mode === 'play' && !this.paused) this.flip();
-      if (event.code === 'KeyR' && this.mode !== 'play') this.startRun();
-      if (event.code === 'KeyM') {
-        this.audio.unlock();
-        const muted = this.audio.toggle();
-        this.hud.hint(muted ? 'sound muted · M to bring it back' : 'left click: mine · right click: place · F: flip gravity');
-      }
-      if (event.code.startsWith('Digit')) {
-        const index = Number(event.code.slice(5)) - 1;
-        if (index >= 0 && index < HOTBAR.length) {
-          this.selected = index;
-          this.hud.setSelected(index);
-        }
-      }
-    });
-
-    window.addEventListener('keyup', (event) => {
-      this.keys.delete(event.code);
-    });
-
-    window.addEventListener('blur', () => this.keys.clear());
-
-    window.addEventListener('mousemove', (event) => {
-      if (this.mode !== 'play' || !document.pointerLockElement) return;
-      this.yaw -= event.movementX * 0.0023;
-      this.pitch = clamp(this.pitch - event.movementY * 0.0023, -1.5, 1.5);
-    });
-
-    canvas.addEventListener('mousedown', (event) => {
-      if (this.mode !== 'play' || this.paused) return;
-      if (!document.pointerLockElement) {
-        this.audio.unlock();
-        canvas.requestPointerLock();
-        return;
-      }
-      event.preventDefault();
-      this.useButton(event.button);
-    });
-
-    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
-
-    canvas.addEventListener('click', () => {
-      if (this.mode === 'title') {
-        this.startRun();
-        canvas.requestPointerLock();
-      } else if (this.mode === 'win' || this.mode === 'lost') {
-        this.startRun();
-        canvas.requestPointerLock();
-      } else if (this.mode === 'play' && !document.pointerLockElement) {
-        this.audio.unlock();
-        canvas.requestPointerLock();
-      }
-    });
-
-    window.addEventListener(
-      'wheel',
-      (event) => {
-        if (this.mode !== 'play' || this.paused) return;
-        const step = event.deltaY > 0 ? 1 : -1;
-        this.selected = (this.selected + step + HOTBAR.length) % HOTBAR.length;
-        this.hud.setSelected(this.selected);
-      },
-      { passive: true },
-    );
-
-    document.addEventListener('pointerlockchange', () => {
-      const locked = document.pointerLockElement === canvas;
-      if (!locked && this.mode === 'play') {
-        this.paused = true;
-        this.hud.setPaused(true);
-      } else if (locked) {
-        this.paused = false;
-        this.hud.setPaused(false);
-      }
-    });
-
-    window.addEventListener('resize', () => {
-      this.view.resize(window.innerWidth || 1280, window.innerHeight || 800);
-      if (this.shotName) this.view.render();
-    });
-  }
-
-  // ---------------------------------------------------------------- simulation
-
-  moveVector() {
-    const forward = (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
-    const strafe = (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
-    if (forward === 0 && strafe === 0) return { x: 0, z: 0 };
-    const sin = Math.sin(this.yaw);
-    const cos = Math.cos(this.yaw);
-    // three.js yaw 0 looks down -z; forward is (-sin, -cos), right is (cos, -sin).
+  state() {
+    const world = this.world;
     return {
-      x: -sin * forward + cos * strafe,
-      z: -cos * forward - sin * strafe,
+      islandIndex: Math.min(CONFIG.islandCount, (world?.islandsCleared ?? 0) + 1),
+      islandName: this.islandLabel ?? 'LANTERN ROCK',
+      cores: world?.socketed ?? 0,
+      carried: world?.carried ?? 0,
+      mined: world?.mined ?? 0,
+      placed: world?.placed ?? 0,
+      deaths: world?.deaths ?? 0,
+      time: this.clock,
+      score: this.score.score,
+      chain: world?.chain ?? 0,
+      feats: this.feats.count,
+      wardensDown: world?.wardensDown ?? 0,
+      wardensTotal: this.pack ? this.pack.total : 0,
+      gravity: world?.gravity ?? 1,
     };
   }
 
-  updateCamera() {
-    const camera = this.view.camera;
-    camera.position.set(this.player.x, this.player.eyeY, this.player.z);
-    camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+  // ------------------------------------------------------------------ actions
+
+  mineAction() {
+    if (this.mode !== 'play') return;
+    const hit = this.world.raycast(this.player.eye(), this.player.facing());
+    if (!hit) return;
+    if (hit.cell.socket !== null && hit.cell.socket !== undefined) {
+      if (this.world.carried > 0) this.world.socketCore(hit.cell.socket);
+    } else {
+      this.world.mine(hit.x, hit.y, hit.z);
+    }
+    this.consumeEvents(false);
+    this.hud.update(this.state());
   }
 
-  step(dt) {
-    const world = this.world;
-    this.mineCooldown = Math.max(0, this.mineCooldown - dt);
-    this.player.update(dt, this.moveVector(), this.keys.has('Space'), world.gravity);
-    world.stepFalling(dt);
-    this.updateCamera();
-    if (this.player.fellOut(world.gravity)) {
-      this.die();
+  placeAction() {
+    if (this.mode !== 'play') return;
+    const hit = this.world.raycast(this.player.eye(), this.player.facing());
+    if (!hit) return;
+    if (hit.cell.socket !== null && hit.cell.socket !== undefined) {
+      if (this.world.carried > 0) {
+        this.world.socketCore(hit.cell.socket);
+        this.consumeEvents(false);
+        this.hud.update(this.state());
+      }
       return;
     }
-    if (world.won) this.win();
+    const target = hit.previous;
+    if (!target) return;
+    if (this.world.has(target.x, target.y, target.z)) return;
+    const r = CONFIG.player.radius + 0.06;
+    const nearPlayer = target.x + 1 > this.player.pos.x - r && target.x < this.player.pos.x + r
+      && target.z + 1 > this.player.pos.z - r && target.z < this.player.pos.z + r
+      && target.y + 1 > this.player.pos.y && target.y < this.player.pos.y + CONFIG.player.height;
+    if (nearPlayer) return;
+    this.world.place(target.x, target.y, target.z, this.hud.selected);
+    this.consumeEvents(false);
+    this.hud.update(this.state());
   }
 
-  frame(time) {
-    requestAnimationFrame((next) => this.frame(next));
-    const raw = (time - this.last) / 1000;
-    this.last = time;
-    const dt = Math.min(Math.max(raw, 0), CONFIG.maxFrame);
+  flipAction() {
+    if (this.mode !== 'play') return;
+    this.world.flip();
+    this.consumeEvents(false);
+    this.hud.update(this.state());
+  }
+
+  // ------------------------------------------------------------------ input
+
+  bindInput() {
+    window.addEventListener('keydown', (event) => this.onKey(event, true));
+    window.addEventListener('keyup', (event) => this.onKey(event, false));
+    window.addEventListener('mousemove', (event) => {
+      if (this.mode !== 'play' || this.paused) return;
+      if (!document.pointerLockElement) return;
+      this.player.yaw -= event.movementX * 0.0024;
+      this.player.pitch = Math.max(-1.45, Math.min(1.45, this.player.pitch - event.movementY * 0.0022));
+    });
+    window.addEventListener('mousedown', (event) => {
+      if (this.mode === 'play') {
+        if (!document.pointerLockElement) this.lockPointer();
+        if (event.button === 0) this.mineAction();
+        if (event.button === 2) this.placeAction();
+      } else if (this.mode === 'over') {
+        this.restart();
+      }
+    });
+    window.addEventListener('contextmenu', (event) => event.preventDefault());
+    window.addEventListener('resize', () => this.view.resize(window.innerWidth || 1280, window.innerHeight || 800));
+    document.addEventListener('pointerlockchange', () => {
+      // Losing the lock at the end of a run must not paint a pause badge over the card.
+      if (this.mode !== 'play') return;
+      const locked = Boolean(document.pointerLockElement);
+      this.paused = !locked;
+      this.hud.setPaused(this.paused);
+    });
+  }
+
+  onKey(event, pressed) {
+    const code = event.code;
+    if (pressed && (code === 'Space' || code.startsWith('Arrow'))) event.preventDefault();
+    if (this.mode === 'menu') {
+      if (!pressed) return;
+      if (/^Digit[1-4]$/.test(code)) {
+        const trial = this.board.selectByKey(code.slice(5));
+        if (trial) {
+          this.menu.refresh(this.board, this.feats);
+          this.sound.click();
+        }
+      } else if (code === 'Enter' || code === 'Space') {
+        this.startRun(this.board.selected);
+      } else if (code === 'KeyM') {
+        this.toggleSound();
+      }
+      return;
+    }
+    if (pressed && !event.repeat) {
+      if (code === 'KeyR') {
+        this.restart();
+        return;
+      }
+      if (code === 'KeyM') {
+        this.toggleSound();
+        return;
+      }
+      if (code === 'Escape') {
+        this.togglePause();
+        return;
+      }
+      if (this.mode === 'play') {
+        if (/^Digit[1-9]$/.test(code)) {
+          const slot = this.hud.page * 9 + Number(code.slice(5)) - 1;
+          this.hud.select(slot);
+        } else if (code === 'KeyQ') {
+          this.hud.pageUp();
+        } else if (code === 'KeyF') {
+          this.flipAction();
+        }
+      }
+    }
+    if (code === 'KeyW') this.input.forward = pressed ? 1 : 0;
+    if (code === 'KeyS') this.input.forward = pressed ? -1 : 0;
+    if (code === 'KeyA') this.input.right = pressed ? -1 : 0;
+    if (code === 'KeyD') this.input.right = pressed ? 1 : 0;
+    if (code === 'Space') this.input.jump = pressed ? 1 : 0;
+  }
+
+  // ------------------------------------------------------------------ the loop
+
+  orbit(dt) {
+    this.menuAngle += dt * 0.045;
+    const radius = 16.5;
+    this.view.setCamera(
+      { x: Math.cos(this.menuAngle) * radius, y: 12.4, z: Math.sin(this.menuAngle) * radius },
+      { x: 0, y: 9.4, z: 0 },
+      62,
+    );
+  }
+
+  loop(now) {
+    const dt = Math.min(0.08, Math.max(0, (now - this.last) / 1000));
+    this.last = now;
+
+    if (this.shotMode) {
+      this.view.render();
+      if (!this.shotReady) {
+        this.shotFrames += 1;
+        if (this.shotFrames >= 2) this.publishShot();
+      }
+      requestAnimationFrame((next) => this.loop(next));
+      return;
+    }
 
     if (this.mode === 'play' && !this.paused) {
-      this.run.time += dt;
       this.accum += dt;
-      let guard = 0;
-      while (this.accum >= CONFIG.fixedStep && guard < 5) {
-        this.step(CONFIG.fixedStep);
-        this.accum -= CONFIG.fixedStep;
-        guard += 1;
+      let steps = 0;
+      while (this.accum >= DT && steps < 6) {
+        this.stepWorld(DT);
+        this.accum -= DT;
+        steps += 1;
       }
-      this.applyRun();
-      this.hud.update(this.run);
     }
 
-    if (!this.frozen) {
-      this.view.animate(dt);
-      this.view.stepParticles(dt, this.world.gravity);
+    if (this.mode === 'menu') {
+      this.orbit(dt);
+    } else {
+      this.view.followPlayer(this.player);
     }
+
+    if (this.world && (this.world.dirty || this.world.falling.length > 0)) {
+      this.view.sync(this.world);
+      this.world.dirty = false;
+    }
+    this.view.animate(dt, this.world);
+    if (this.mode !== 'menu') this.hud.update(this.state());
     this.view.render();
+    requestAnimationFrame((next) => this.loop(next));
+  }
 
-    if (this.shotName && !this.ready) {
-      this.ready = true;
-      window.__shotFacts = { name: this.shotName, ...this.hud.facts() };
-      window.__shotReady = true;
-    }
+  /** After the first rendered frame of a staged scene, hand the harness the live text it came from. */
+  publishShot() {
+    this.shotReady = true;
+    window.__shotFacts = {
+      name: this.shotName,
+      hud: this.hud.text(),
+      caption: this.hud.captionText(),
+      card: this.hud.cardText(),
+      menu: this.menu.text(),
+      score: this.score.score,
+      state: { ...this.state(), trial: this.trial ? this.trial.id : null, seed: this.seed },
+    };
+    window.__shotReady = true;
   }
 }
 
-window.addEventListener('error', (event) => {
-  console.error(`CORELIGHT failed: ${event.message}`);
-});
-
-new Game();
+const game = new Corelight();
+window.corelight = game;
+game.boot();

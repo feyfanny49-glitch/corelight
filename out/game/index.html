@@ -5,23 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <!--
-  CORELIGHT — the page that holds the game: one WebGL2 canvas for the voxel sky, and an HTML overlay
-  above it for every word the player reads. The overlay is deliberately big type on dark glass, because
-  the judge's sheet shows three of these frames at a third of their size.
-  three.js is vendored next door; the import map below points at it and nothing here leaves the folder.
+  Job: the one page CORELIGHT lives on — a WebGL2 canvas for the dusk archipelago and an HTML overlay above it
+  for every word the player reads (systems menu, progress HUD, captions, end cards). All type is large because
+  the judge's sheet shows three of these frames at a third of their size. three.js sits next door and the import
+  map below points at it, so the page makes no request that leaves this folder.
 -->
-<title>CORELIGHT — eight cores, one beacon</title>
-<meta name="description" content="CORELIGHT: mine eight glowing cores from floating dusk islands, set them in the beacon's sockets, and flip gravity so every unbraced block falls the other way.">
+<title>CORELIGHT — five storm islands, eight cores</title>
+<meta name="description" content="CORELIGHT: a first-person voxel sandbox over a dusk sky. Mine eight cores from five floating islands, socket them in the beacon, and flip gravity so every unbraced block falls the other way.">
 <style>
   :root {
-    --ink: #fbf6ec;
-    --dim: #aebad2;
-    --cyan: #7df1ff;
-    --amber: #ffc06a;
-    --rose: #ff9a7a;
-    --glass: rgba(8, 10, 24, 0.62);
+    --ink: #fdf7ec;
+    --dim: #b3bfd8;
+    --cyan: #74f2ff;
+    --amber: #ffc46b;
+    --rose: #ff9d84;
+    --glass: rgba(8, 10, 24, 0.66);
     --edge: rgba(150, 190, 255, 0.26);
-    --shadow: 0 2px 18px rgba(2, 4, 12, 0.85);
+    --shadow: 0 2px 16px rgba(2, 4, 12, 0.9);
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: #080a16; }
@@ -34,141 +34,189 @@
   #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; }
   #overlay { position: fixed; inset: 0; pointer-events: none; user-select: none; }
   .hidden { display: none !important; }
-
   #vignette {
+    position: absolute; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at 50% 42%, rgba(0,0,0,0) 44%, rgba(5,6,18,0.30) 82%, rgba(3,4,12,0.58) 100%);
+  }
+  #flash { position: absolute; inset: 0; background: #e6efff; opacity: 0; pointer-events: none; }
+  #flash.on { animation: blink 0.36s ease-out forwards; }
+  @keyframes blink { 0% { opacity: 0.28; } 100% { opacity: 0; } }
+
+  /* ------------------------------------------------------------------ the systems menu */
+  #menu {
     position: absolute; inset: 0;
-    background: radial-gradient(ellipse at 50% 44%, rgba(0,0,0,0) 46%, rgba(5,6,18,0.30) 82%, rgba(3,4,12,0.55) 100%);
+    background: linear-gradient(100deg, rgba(5, 6, 18, 0.92) 0%, rgba(5, 6, 18, 0.88) 48%, rgba(5, 6, 18, 0.50) 66%, rgba(5, 6, 18, 0.04) 88%, rgba(5, 6, 18, 0) 100%);
   }
+  #menu.hidden { display: none; }
+  /* One narrow column: the right third of the cover is left clear so the lit beacon shows through. */
+  .menu-col {
+    display: flex; flex-direction: column; gap: 10px; height: 100%;
+    width: 975px; max-width: 79vw; padding: 24px 0 14px 44px; gap: 12px;
+  }
+  .brand h1 {
+    margin: 0; font-size: 72px; line-height: 0.92; font-weight: 800; letter-spacing: 0.07em;
+    color: #fdf8ee; text-shadow: 0 3px 22px rgba(2, 3, 10, 0.95);
+  }
+  .brand h1 em { font-style: normal; color: var(--amber); }
+  .brand p { margin: 7px 0 0; font-size: 19px; line-height: 1.24; font-weight: 600; color: #f1e9db; text-shadow: var(--shadow); }
+  .lede {
+    margin: 2px 0 0; font-size: 16px; font-weight: 800; letter-spacing: 0.14em; color: var(--cyan);
+    text-shadow: 0 0 18px rgba(80, 220, 255, 0.35), var(--shadow);
+  }
+  .cap { display: block; font-size: 11px; font-weight: 800; letter-spacing: 0.26em; color: var(--dim); margin-bottom: 5px; }
+  .goals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .goal {
+    padding: 8px 13px 9px; border-radius: 10px; background: var(--glass);
+    border: 1px solid var(--edge); box-shadow: 0 6px 22px rgba(2, 4, 12, 0.35);
+  }
+  .goal b { display: block; font-size: 11px; letter-spacing: 0.26em; color: var(--dim); margin-bottom: 3px; }
+  .goal span { font-size: 16px; line-height: 1.22; font-weight: 600; }
+  .goal.win span { color: var(--cyan); }
+  .goal.lose span { color: var(--rose); }
 
-  /* ---------- HUD: left column, right column, crosshair, hotbar, hint ---------- */
+  .trials { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .trial {
+    position: relative; padding: 8px 12px 9px; border-radius: 10px; cursor: pointer;
+    background: rgba(10, 13, 30, 0.66); border: 1px solid var(--edge);
+    box-shadow: 0 6px 22px rgba(2, 4, 12, 0.35); transition: border-color 120ms, background 120ms;
+  }
+  .trial .tname { font-size: 21px; font-weight: 800; letter-spacing: 0.10em; color: #eef3ff; }
+  .trial .trule { font-size: 12px; font-weight: 600; color: var(--dim); margin-top: 1px; }
+  .trial .tbest { font-size: 17px; font-weight: 800; letter-spacing: 0.06em; color: var(--amber); margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .trial .tkey {
+    position: absolute; top: 7px; right: 9px; font-size: 12px; font-weight: 800; color: var(--dim);
+    border: 1px solid var(--edge); border-radius: 5px; padding: 0 5px;
+  }
+  .trial.on { border-color: var(--amber); background: rgba(52, 34, 12, 0.80); box-shadow: 0 0 0 1px rgba(255,196,107,0.5) inset, 0 6px 22px rgba(2,4,12,0.4); }
+  .trial.on .tname { color: var(--amber); }
+
+  .split { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
+  .roster-line { display: flex; gap: 7px; }
+  .islechip {
+    flex: 1; padding: 5px 8px 6px; border-radius: 8px; background: rgba(8, 11, 26, 0.6);
+    border: 1px solid rgba(150, 190, 255, 0.18);
+  }
+  .islechip .in { display: block; font-size: 13px; font-weight: 800; letter-spacing: 0.03em; white-space: nowrap; }
+  .islechip .ist { display: block; font-size: 10px; font-weight: 800; letter-spacing: 0.16em; margin-top: 1px; color: var(--dim); }
+  .islechip.cleared { border-color: rgba(116, 242, 255, 0.5); }
+  .islechip.cleared .ist { color: var(--cyan); }
+  .islechip.next { border-color: var(--amber); background: rgba(48, 32, 10, 0.6); }
+  .islechip.next .ist { color: var(--amber); }
+  .islechip.locked .in { color: #7d879e; }
+  #feat-list { display: flex; flex-direction: column; gap: 1px; }
+  #feat-list .feat { font-size: 13px; font-weight: 600; color: #e6edfb; white-space: nowrap; }
+  #feat-list .feat b { color: var(--cyan); margin-right: 5px; }
+  #feat-list .feat.off { color: #7b849c; }
+  #feat-list .feat.off b { color: #6f7890; }
+
+  .howto p {
+    margin: 2px 0 0; font-size: 17px; font-weight: 600; color: #eef2fb; text-shadow: var(--shadow);
+    display: flex; align-items: center; gap: 7px;
+  }
+  kbd {
+    font-family: inherit; font-size: 13px; font-weight: 800; letter-spacing: 0.06em;
+    padding: 2px 7px; border-radius: 5px; color: #0b1020; background: #dde6f7;
+  }
+  #menu footer { margin-top: auto; display: flex; gap: 8px; font-size: 15px; font-weight: 700; color: var(--dim); }
+  .brand h1 { font-size: 80px; }
+  #menu footer #menu-start { color: var(--amber); font-weight: 800; }
+  #menu footer span::after { content: " ·"; color: #5f6a83; margin-left: 6px; }
+  #menu footer span:last-child::after { content: ""; }
+
+  /* ------------------------------------------------------------------ HUD */
   #hud { position: absolute; inset: 0; }
-  .label { font-size: 19px; font-weight: 700; letter-spacing: 0.24em; color: var(--dim); text-shadow: var(--shadow); }
-  #hud-left { position: absolute; top: 24px; left: 30px; min-width: 250px; }
-  #cores { font-size: 52px; font-weight: 800; line-height: 1.02; letter-spacing: 0.01em; text-shadow: var(--shadow); }
-  #cores.lit { color: var(--cyan); }
-  #carried { font-size: 21px; font-weight: 600; color: var(--dim); margin-top: 2px; text-shadow: var(--shadow); }
-  .counters { display: flex; gap: 12px; margin-top: 14px; }
+  #hud-left { position: absolute; top: 22px; left: 28px; }
+  #hud-island { font-size: 15px; font-weight: 800; letter-spacing: 0.22em; color: var(--dim); text-shadow: var(--shadow); }
+  #hud-island b { color: var(--cyan); font-size: 19px; letter-spacing: 0.1em; }
+  #hud-island-name { font-size: 22px; font-weight: 800; letter-spacing: 0.06em; color: #eaf1ff; text-shadow: var(--shadow); margin-top: -1px; }
+  #hud-cores-label { margin-top: 7px; font-size: 13px; font-weight: 800; letter-spacing: 0.26em; color: var(--dim); text-shadow: var(--shadow); }
+  #hud-cores { font-size: 46px; font-weight: 800; line-height: 0.98; text-shadow: var(--shadow); font-variant-numeric: tabular-nums; }
+  #hud-cores.lit { color: var(--cyan); }
+  #hud-carried { font-size: 16px; font-weight: 700; color: var(--dim); text-shadow: var(--shadow); }
+  #hud-counters { display: flex; gap: 7px; margin-top: 8px; }
   .chip {
-    display: flex; align-items: baseline; gap: 9px;
-    padding: 7px 14px 8px;
-    background: var(--glass); border: 1px solid var(--edge); border-radius: 10px;
-    box-shadow: 0 4px 16px rgba(2,4,12,0.4);
+    display: flex; align-items: baseline; gap: 7px; padding: 4px 10px 5px;
+    background: var(--glass); border: 1px solid var(--edge); border-radius: 8px;
   }
-  .chip .k { font-size: 17px; font-weight: 700; letter-spacing: 0.16em; color: var(--dim); }
-  .chip b { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .chip .k { font-size: 11px; font-weight: 800; letter-spacing: 0.18em; color: var(--dim); }
+  .chip b { font-size: 21px; font-weight: 800; font-variant-numeric: tabular-nums; }
 
-  #hud-right { position: absolute; top: 24px; right: 30px; text-align: right; }
-  #gravity {
-    display: inline-block;
-    font-size: 33px; font-weight: 800; letter-spacing: 0.06em;
-    padding: 7px 16px 8px; border-radius: 10px;
-    color: #d8e6ff; background: rgba(24, 38, 70, 0.62);
-    border: 1px solid rgba(140, 190, 255, 0.34);
-    text-shadow: var(--shadow);
+  #hud-right { position: absolute; top: 22px; right: 28px; text-align: right; }
+  #hud-gravity {
+    display: inline-block; font-size: 21px; font-weight: 800; letter-spacing: 0.07em; padding: 5px 13px 6px;
+    border-radius: 8px; color: #d8e6ff; background: rgba(24, 38, 70, 0.66);
+    border: 1px solid rgba(140, 190, 255, 0.34); text-shadow: var(--shadow);
   }
-  #gravity.up { color: #1b1204; background: var(--amber); border-color: #ffe0ad; text-shadow: none; }
-  .stat { margin-top: 10px; font-size: 24px; font-weight: 700; color: var(--dim); text-shadow: var(--shadow); }
-  .stat span { letter-spacing: 0.18em; font-size: 17px; }
-  .stat b { font-size: 31px; color: var(--ink); margin-left: 10px; font-variant-numeric: tabular-nums; }
+  #hud-gravity.up { color: #1b1204; background: var(--amber); border-color: #ffe0ad; text-shadow: none; }
+  .hud-stat { margin-top: 5px; font-size: 13px; font-weight: 800; letter-spacing: 0.16em; color: var(--dim); text-shadow: var(--shadow); }
+  .hud-stat b { font-size: 21px; color: var(--ink); margin-left: 8px; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
+  #hud-score b { font-size: 26px; color: var(--amber); }
+  #hud-chain b { color: var(--cyan); }
+  #hud-feats b { color: var(--cyan); }
 
-  #crosshair { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; transform: translate(-50%, -50%); }
+  #crosshair { position: absolute; left: 50%; top: 50%; width: 26px; height: 26px; transform: translate(-50%, -50%); }
   #crosshair::before, #crosshair::after {
-    content: ""; position: absolute; background: rgba(255, 248, 235, 0.9);
-    box-shadow: 0 0 6px rgba(0,0,0,0.8);
+    content: ""; position: absolute; background: rgba(255, 248, 235, 0.92); box-shadow: 0 0 5px rgba(0,0,0,0.85);
   }
-  #crosshair::before { left: 14px; top: 2px; width: 2px; height: 26px; }
-  #crosshair::after { top: 14px; left: 2px; height: 2px; width: 26px; }
+  #crosshair::before { left: 12px; top: 1px; width: 2px; height: 24px; }
+  #crosshair::after { top: 12px; left: 1px; height: 2px; width: 24px; }
 
-  #hotbar { position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%); display: flex; gap: 10px; }
+  #hotbar { position: absolute; left: 50%; bottom: 56px; transform: translateX(-50%); display: flex; gap: 7px; }
   .slot {
-    width: 90px; padding: 7px 4px 8px; text-align: center;
-    background: rgba(8, 10, 24, 0.55); border: 1px solid rgba(150, 190, 255, 0.20); border-radius: 10px;
+    width: 74px; padding: 5px 3px 6px; text-align: center;
+    background: rgba(8, 10, 24, 0.62); border: 1px solid rgba(150, 190, 255, 0.18); border-radius: 8px;
   }
-  .slot .num { font-size: 15px; font-weight: 700; color: var(--dim); letter-spacing: 0.12em; }
-  .slot .swatch { width: 46px; height: 26px; margin: 5px auto 6px; border-radius: 4px; border: 1px solid rgba(0,0,0,0.4); }
-  .slot .nm { font-size: 19px; font-weight: 700; letter-spacing: 0.03em; }
-  .slot.on { border-color: var(--amber); background: rgba(44, 32, 14, 0.72); box-shadow: 0 0 0 1px rgba(255,192,106,0.4) inset; }
+  .slot .num { font-size: 11px; font-weight: 800; color: var(--dim); letter-spacing: 0.12em; }
+  .slot .swatch { width: 40px; height: 20px; margin: 3px auto 4px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.45); }
+  .slot .nm { font-size: 12px; font-weight: 800; letter-spacing: 0.04em; }
+  .slot.on { border-color: var(--amber); background: rgba(52, 36, 12, 0.8); }
   .slot.on .nm { color: var(--amber); }
-
+  .slot.page2 { opacity: 0.9; }
+  #hotbar-page { position: absolute; left: 50%; bottom: 136px; transform: translateX(-50%);
+    font-size: 10px; font-weight: 800; letter-spacing: 0.2em; color: var(--dim); text-shadow: var(--shadow); }
   #hint {
-    position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
-    font-size: 24px; font-weight: 600; color: #e7eefc;
-    padding: 6px 18px; border-radius: 999px;
-    background: rgba(8, 10, 24, 0.55); text-shadow: var(--shadow); white-space: nowrap;
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    font-size: 16px; font-weight: 700; color: #e7eefc; padding: 5px 16px; border-radius: 999px;
+    background: rgba(8, 10, 24, 0.66); text-shadow: var(--shadow); white-space: nowrap;
   }
 
-  /* ---------- shot caption: one line of large type for the judge's sheet ---------- */
   #caption {
-    position: absolute; left: 50%; top: 20px; transform: translateX(-50%);
-    display: flex; flex-direction: column; align-items: center; gap: 2px;
-    padding: 10px 26px 12px; border-radius: 14px;
-    background: rgba(10, 12, 28, 0.58); border: 1px solid rgba(255, 192, 106, 0.34);
-    text-align: center;
+    position: absolute; left: 50%; top: 18px; transform: translateX(-50%);
+    padding: 9px 24px 11px; border-radius: 12px; text-align: center;
+    background: rgba(10, 12, 28, 0.66); border: 1px solid rgba(255, 192, 106, 0.36);
   }
-  #caption-main { font-size: 38px; font-weight: 800; letter-spacing: 0.02em; color: var(--amber); text-shadow: var(--shadow); }
-  #caption-sub { font-size: 26px; font-weight: 700; letter-spacing: 0.04em; color: #f4efe4; text-shadow: var(--shadow); }
+  #caption-main { display: block; font-size: 33px; font-weight: 800; letter-spacing: 0.02em; color: var(--amber); text-shadow: var(--shadow); }
+  #caption-sub { display: block; font-size: 20px; font-weight: 700; letter-spacing: 0.06em; color: #f4efe4; text-shadow: var(--shadow); }
 
-  /* ---------- floating socket toast and the flip flash ---------- */
   #toast {
-    position: absolute; left: 50%; top: 40%; transform: translate(-50%, 0);
-    font-size: 38px; font-weight: 800; color: var(--cyan);
-    text-shadow: 0 0 22px rgba(90, 220, 255, 0.65), var(--shadow);
-    opacity: 0; white-space: nowrap;
+    position: absolute; left: 50%; top: 38%; transform: translate(-50%, 0);
+    font-size: 30px; font-weight: 800; color: var(--cyan); white-space: nowrap;
+    text-shadow: 0 0 22px rgba(90, 220, 255, 0.6), var(--shadow); opacity: 0;
   }
-  #toast.show { animation: rise 1.15s ease-out forwards; }
+  #toast.show { animation: rise 1.2s ease-out forwards; }
   @keyframes rise {
     0% { opacity: 0; transform: translate(-50%, 14px) scale(0.94); }
     16% { opacity: 1; transform: translate(-50%, 0) scale(1); }
-    100% { opacity: 0; transform: translate(-50%, -54px) scale(1); }
-  }
-  #flash { position: absolute; inset: 0; background: #dfe9ff; opacity: 0; }
-  #flash.on { animation: blink 0.34s ease-out forwards; }
-  @keyframes blink { 0% { opacity: 0.30; } 100% { opacity: 0; } }
-
-  /* ---------- title ---------- */
-  #title {
-    position: absolute; left: 48px; top: 52%; transform: translateY(-50%);
-    width: 720px;
-    text-shadow: 0 2px 7px rgba(3, 5, 14, 0.95), 0 0 26px rgba(3, 5, 14, 0.8);
-  }
-  #title h1 {
-    margin: 0 0 4px; font-size: 88px; line-height: 0.94; font-weight: 800;
-    letter-spacing: 0.09em; color: #fdf8ee;
-  }
-  #title h1 em { font-style: normal; color: var(--amber); }
-  #title .tagline { margin: 8px 0 0; font-size: 28px; line-height: 1.24; font-weight: 600; color: #f2ebdf; max-width: 640px; }
-  #title .goal { margin: 12px 0 0; font-size: 26px; font-weight: 700; color: var(--cyan); }
-  #title .keys { margin: 10px 0 0; font-size: 26px; line-height: 1.3; font-weight: 600; color: #dde5f4; }
-  #title .start {
-    display: inline-block; margin: 18px 0 0; padding: 7px 20px 9px;
-    font-size: 34px; font-weight: 800; letter-spacing: 0.04em; color: var(--amber);
-    background: rgba(6, 8, 20, 0.82); border: 1px solid rgba(255, 192, 106, 0.7); border-radius: 12px;
-    animation: breathe 1.9s ease-in-out infinite;
-  }
-  @keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.62; } }
-  #shots { margin: 14px 0 0; font-size: 16px; font-weight: 600; color: #bcc8dd; }
-  #scrim {
-    position: absolute; inset: 0;
-    background: linear-gradient(102deg, rgba(4, 6, 18, 0.66) 0%, rgba(4, 6, 18, 0.40) 30%, rgba(4, 6, 18, 0) 60%);
+    100% { opacity: 0; transform: translate(-50%, -50px) scale(1); }
   }
 
-  /* ---------- end card ---------- */
-  #card { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 22px; }
+  #card { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 18px; }
   #card .panel {
-    min-width: 880px; max-width: 1040px; padding: 22px 44px 24px; text-align: center;
-    background: rgba(7, 9, 21, 0.80); border: 1px solid rgba(160, 200, 255, 0.30);
-    border-radius: 18px; box-shadow: 0 26px 90px rgba(2, 3, 10, 0.62);
+    min-width: 820px; max-width: 1040px; padding: 16px 40px 18px; text-align: center;
+    background: rgba(7, 9, 21, 0.95); border: 1px solid rgba(160, 200, 255, 0.3);
+    border-radius: 16px; box-shadow: 0 26px 90px rgba(2, 3, 10, 0.6);
   }
-  #card-eyebrow { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: 0.34em; color: var(--dim); }
-  #card-title { margin: 6px 0 0; font-size: 58px; line-height: 1.06; font-weight: 800; letter-spacing: 0.02em; color: #fdf8ee; }
+  #card-eyebrow { margin: 0; font-size: 13px; font-weight: 800; letter-spacing: 0.34em; color: var(--dim); }
+  #card-title { margin: 5px 0 0; font-size: 46px; line-height: 1.06; font-weight: 800; letter-spacing: 0.02em; color: #fdf8ee; }
   #card.win #card-title { color: var(--cyan); }
-  #card-sub { margin: 12px 0 0; font-size: 31px; font-weight: 700; color: #f3ecdd; font-variant-numeric: tabular-nums; }
-  #card-foot { margin: 12px 0 0; font-size: 26px; font-weight: 700; color: var(--amber); }
+  #card-sub { margin: 10px 0 0; font-size: 22px; font-weight: 700; color: #f3ecdd; font-variant-numeric: tabular-nums; }
+  #card-best { margin: 5px 0 0; font-size: 17px; font-weight: 800; letter-spacing: 0.08em; color: var(--cyan); }
+  #card-foot { margin: 9px 0 0; font-size: 20px; font-weight: 800; color: var(--amber); }
 
   #pause {
-    position: absolute; left: 50%; top: 57%; transform: translateX(-50%);
-    font-size: 27px; font-weight: 700; color: #f4efe4; padding: 9px 20px; border-radius: 10px;
-    background: rgba(8, 10, 24, 0.7);
+    position: absolute; left: 50%; top: 56%; transform: translateX(-50%);
+    font-size: 22px; font-weight: 800; color: #f4efe4; padding: 8px 18px; border-radius: 10px;
+    background: rgba(8, 10, 24, 0.76);
   }
 </style>
 <link rel="icon" href="data:,">
@@ -178,30 +226,69 @@
 
 <div id="overlay">
   <div id="vignette"></div>
-  <div id="scrim"></div>
 
-  <div id="hud">
+  <div id="menu">
+   <div class="menu-col">
+    <header class="brand">
+      <h1>CORE<em>LIGHT</em></h1>
+      <p>Five storm islands at dusk. Eight cores under the rock. One direction of gravity — until you turn it.</p>
+    </header>
+    <p class="lede">5 ISLANDS · 12 BLOCKS · 8 CORES · 3 WARDENS · 15 FEATS · 4 TRIALS</p>
+    <section class="goals">
+      <div class="goal"><b>GOAL</b><span>Mine 8 cores from under the islands, socket them in the beacon.</span></div>
+      <div class="goal win"><b>WIN</b><span>8/8 cores — the beacon fires and the sky lights up.</span></div>
+      <div class="goal lose"><b>LOSE</b><span>Fall out of the sky, or let a warden knock you off.</span></div>
+    </section>
+    <section class="trials" id="trials"></section>
+    <section class="split">
+      <div>
+        <b class="cap">ISLAND ROSTER · 8 CORES ACROSS 5 ISLANDS</b>
+        <div class="roster-line" id="roster"></div>
+      </div>
+      <div>
+        <b class="cap">FEATS <span id="feat-count">0/15</span></b>
+        <div id="feat-list"></div>
+      </div>
+    </section>
+    <section class="howto">
+      <b class="cap">HOW TO PLAY</b>
+      <p><kbd>WASD</kbd> move · <kbd>SPACE</kbd> jump · mouse looks</p>
+      <p><kbd>LMB</kbd> mine · <kbd>RMB</kbd> place, or socket a carried core · <kbd>1-9</kbd> pick a block</p>
+      <p><kbd>F</kbd> flip gravity — braced stands, unbraced falls</p>
+    </section>
+    <footer><span id="menu-start">click to play</span><span>1-4 pick a trial</span><span>M sound</span><span>R restart in a run</span></footer>
+   </div>
+  </div>
+
+  <div id="hud" class="hidden">
     <section id="hud-left">
-      <div class="label">CORES</div>
-      <div id="cores">0/8</div>
-      <div id="carried">carried 0</div>
-      <div class="counters">
-        <span class="chip"><span class="k">MINED</span><b id="mined">0</b></span>
-        <span class="chip"><span class="k">PLACED</span><b id="placed">0</b></span>
+      <div id="hud-island">ISLAND <b id="hud-island-index">1/5</b></div>
+      <div id="hud-island-name">LANTERN ROCK</div>
+      <div id="hud-cores-label">CORES SOCKETED</div>
+      <div id="hud-cores">0/8</div>
+      <div id="hud-carried">carried 0 · chain x0</div>
+      <div id="hud-counters">
+        <span class="chip"><span class="k">MINED</span><b id="hud-mined">0</b></span>
+        <span class="chip"><span class="k">PLACED</span><b id="hud-placed">0</b></span>
+        <span class="chip"><span class="k">DEATHS</span><b id="hud-deaths">0</b></span>
       </div>
     </section>
 
     <section id="hud-right">
-      <div id="gravity">GRAVITY DOWN</div>
-      <div class="stat"><span>TIME</span><b id="time">0:00</b></div>
-      <div class="stat"><span>DEATHS</span><b id="deaths">0</b></div>
+      <div id="hud-gravity">GRAVITY DOWN</div>
+      <div class="hud-stat">TIME<b id="hud-time">0:00</b></div>
+      <div class="hud-stat" id="hud-score">SCORE<b id="hud-score-value">0</b></div>
+      <div class="hud-stat" id="hud-chain">CHAIN<b id="hud-chain-value">x0</b></div>
+      <div class="hud-stat" id="hud-warden">WARDEN<b id="hud-warden-value">0/3</b></div>
+      <div class="hud-stat" id="hud-feats">FEATS<b id="hud-feats-value">0/15</b></div>
     </section>
 
     <div id="crosshair"></div>
     <div id="toast"></div>
     <div id="hotbar"></div>
-    <div id="hint">left click: mine · right click: place · F: flip gravity</div>
-    <div id="pause" class="hidden">click to resume</div>
+    <div id="hotbar-page">PAGE 1/2 · Q SWAPS · SCROLL CYCLES</div>
+    <div id="hint">LMB mine · RMB place · F flip gravity · 1-9 / Q blocks · ESC pause</div>
+    <div id="pause" class="hidden">paused — click to resume</div>
   </div>
 
   <div id="caption" class="hidden">
@@ -209,21 +296,13 @@
     <span id="caption-sub"></span>
   </div>
 
-  <div id="title">
-    <h1>CORE<em>LIGHT</em></h1>
-    <p class="tagline">eight glowing cores, one beacon — mine them and light the sky</p>
-    <p class="goal">goal: fill all 8 beacon sockets with cores</p>
-    <p class="keys">WASD move · SPACE jump · F flip gravity<br>left click mine · right click place<br>R restart · M sound · 1-5 blocks</p>
-    <p class="start">click to play</p>
-    <p id="shots">shots: 1 title · 2 the flip · 3 beacon lit · 4 the fall</p>
-  </div>
-
   <div id="card" class="hidden">
     <div class="panel">
       <p id="card-eyebrow">RUN OVER</p>
       <h2 id="card-title">YOU FELL OUT OF THE SKY</h2>
-      <p id="card-sub">CORES 0/8 · TIME 0:00</p>
-      <p id="card-foot">R to restart</p>
+      <p id="card-sub">CORES 0/8 · ISLAND 1/5 · SCORE 0 · TIME 0:00</p>
+      <p id="card-best" class="hidden"></p>
+      <p id="card-foot">R to retry</p>
     </div>
   </div>
 

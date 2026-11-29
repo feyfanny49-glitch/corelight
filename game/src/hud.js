@@ -1,184 +1,207 @@
-// hud.js — the overlay the player actually reads: cores carried and set, the gravity arrow, the clock,
-// deaths, and the two counters this entry is judged on (MINED and PLACED). All of it is plain DOM above
-// the canvas, in large high-contrast system-ui type, so a frame shrunk to a third on the judge's sheet
-// still says what is happening. Also owns the caption, the end cards, the toast and the flip flash.
+// Job: everything the player reads while playing — the left stack (island, cores, mined/placed/deaths), the right
+// stack (gravity, clock, score, chain, wardens, feats), the twelve-slot hotbar with its two pages, the caption bar
+// the staged shots use, the toast queue and the win/lose card. Pure DOM: it never decides a rule, only shows one.
 
+import { BLOCKS, HOTBAR, PER_PAGE, nameOf } from './blocks.js';
 import { CONFIG } from './config.js';
-import { HOTBAR, BLOCKS } from './blocks.js';
-import { clock } from './math.js';
+import { formatClock, formatScore } from './math.js';
 
-const hex = (value) => `#${value.toString(16).padStart(6, '0')}`;
+const $ = (id) => document.getElementById(id);
+
+const hexCss = (value) => `#${value.toString(16).padStart(6, '0')}`;
 
 export class Hud {
   constructor() {
-    this.cores = document.getElementById('cores');
-    this.carried = document.getElementById('carried');
-    this.mined = document.getElementById('mined');
-    this.placed = document.getElementById('placed');
-    this.gravity = document.getElementById('gravity');
-    this.time = document.getElementById('time');
-    this.deaths = document.getElementById('deaths');
-    this.hotbar = document.getElementById('hotbar');
-    this.hint = document.getElementById('hint');
-    this.title = document.getElementById('title');
-    this.shotsEl = document.getElementById('shots');
-    this.card = document.getElementById('card');
-    this.cardEyebrow = document.getElementById('card-eyebrow');
-    this.cardTitle = document.getElementById('card-title');
-    this.cardSub = document.getElementById('card-sub');
-    this.cardFoot = document.getElementById('card-foot');
-    this.caption = document.getElementById('caption');
-    this.captionMain = document.getElementById('caption-main');
-    this.captionSub = document.getElementById('caption-sub');
-    this.toastEl = document.getElementById('toast');
-    this.flashEl = document.getElementById('flash');
-    this.pauseEl = document.getElementById('pause');
-    this.slots = [];
-    this.last = { cores: '', carried: '', mined: '', placed: '', gravity: '', time: '', deaths: '' };
+    this.root = $('hud');
+    this.menu = $('menu');
+    this.els = {
+      islandIndex: $('hud-island-index'),
+      islandName: $('hud-island-name'),
+      cores: $('hud-cores'),
+      carried: $('hud-carried'),
+      mined: $('hud-mined'),
+      placed: $('hud-placed'),
+      deaths: $('hud-deaths'),
+      gravity: $('hud-gravity'),
+      time: $('hud-time'),
+      score: $('hud-score-value'),
+      chain: $('hud-chain-value'),
+      warden: $('hud-warden-value'),
+      feats: $('hud-feats-value'),
+      wardenRow: $('hud-warden'),
+      featsRow: $('hud-feats'),
+      caption: $('caption'),
+      captionMain: $('caption-main'),
+      captionSub: $('caption-sub'),
+      card: $('card'),
+      cardEyebrow: $('card-eyebrow'),
+      cardTitle: $('card-title'),
+      cardSub: $('card-sub'),
+      cardBest: $('card-best'),
+      cardFoot: $('card-foot'),
+      toast: $('toast'),
+      flash: $('flash'),
+      pause: $('pause'),
+      hotbar: $('hotbar'),
+      hotbarPage: $('hotbar-page'),
+      hint: $('hint'),
+    };
+    this.page = 0;
+    // Slot one is live from the first frame, so the very first right-click sets a block instead of nothing.
+    this.selected = HOTBAR[0];
+    this.toastTimer = 0;
     this.buildHotbar();
+    this.hideCard();
+    this.hideCaption();
   }
 
+  /** Twelve slots built once; `paint` slides the visible nine to whichever page holds the selection. */
   buildHotbar() {
-    this.hotbar.replaceChildren();
     this.slots = HOTBAR.map((type, index) => {
       const slot = document.createElement('div');
       slot.className = 'slot';
-      const num = document.createElement('div');
-      num.className = 'num';
-      num.textContent = String(index + 1);
-      const swatch = document.createElement('div');
-      swatch.className = 'swatch';
-      swatch.style.background = hex(BLOCKS[type].top);
-      const name = document.createElement('div');
-      name.className = 'nm';
-      name.textContent = BLOCKS[type].name;
-      slot.append(num, swatch, name);
-      this.hotbar.append(slot);
-      return { slot, type };
+      const def = BLOCKS[type];
+      slot.innerHTML = `<div class="num">${(index % PER_PAGE) + 1}</div>`
+        + `<div class="swatch" style="background:${hexCss(def.top)};box-shadow:inset 0 -6px 0 ${hexCss(def.bottom)}"></div>`
+        + `<div class="nm">${def.name}</div>`;
+      this.els.hotbar.appendChild(slot);
+      return slot;
     });
+    this.paintHotbar();
   }
 
-  setSelected(index) {
-    this.slots.forEach((entry, i) => entry.slot.classList.toggle('on', i === index));
+  show(on) {
+    this.root.classList.toggle('hidden', !on);
   }
 
-  setHotbar(types) {
-    if (types.length !== this.slots.length) return;
-    types.forEach((type, i) => {
-      this.slots[i].type = type;
-      this.slots[i].slot.querySelector('.swatch').style.background = hex(BLOCKS[type].top);
-      this.slots[i].slot.querySelector('.nm').textContent = BLOCKS[type].name;
+  showMenu(on) {
+    this.menu.classList.toggle('hidden', !on);
+  }
+
+  /** Point the hotbar at a block type and slide to its page. */
+  select(typeIndex) {
+    const type = HOTBAR[typeIndex % HOTBAR.length];
+    this.selected = type;
+    this.page = Math.floor(typeIndex / PER_PAGE);
+    this.paintHotbar();
+    return type;
+  }
+
+  /** Step the selection through all twelve blocks, crossing to page two and back. */
+  cycle(delta) {
+    const index = HOTBAR.indexOf(this.selected);
+    const next = (index + delta + HOTBAR.length) % HOTBAR.length;
+    return this.select(next);
+  }
+
+  pageUp() {
+    this.page = (this.page + 1) % 2;
+    const first = this.page * PER_PAGE;
+    this.select(first);
+    return this.selected;
+  }
+
+  paintHotbar() {
+    const start = this.page * PER_PAGE;
+    this.slots.forEach((slot, index) => {
+      const visible = index >= start && index < start + PER_PAGE;
+      slot.classList.toggle('hidden', !visible);
+      slot.classList.toggle('on', HOTBAR[index] === this.selected);
     });
+    this.els.hotbarPage.textContent = `PAGE ${this.page + 1}/2 · Q SWAPS · SCROLL CYCLES`;
   }
 
-  /** Refresh the numbers, touching the DOM only where a value actually changed. */
-  update(run) {
-    const cores = `${run.lit}/${CONFIG.coresToWin}`;
-    if (cores !== this.last.cores) {
-      this.cores.textContent = cores;
-      this.cores.classList.toggle('lit', run.lit >= CONFIG.coresToWin);
-      this.last.cores = cores;
-    }
-    const carried = `carried ${run.carried}`;
-    if (carried !== this.last.carried) {
-      this.carried.textContent = carried;
-      this.last.carried = carried;
-    }
-    const mined = String(run.mined);
-    if (mined !== this.last.mined) {
-      this.mined.textContent = mined;
-      this.last.mined = mined;
-    }
-    const placed = String(run.placed);
-    if (placed !== this.last.placed) {
-      this.placed.textContent = placed;
-      this.last.placed = placed;
-    }
-    const gravity = run.gravity < 0 ? 'GRAVITY DOWN' : 'GRAVITY UP';
-    if (gravity !== this.last.gravity) {
-      this.gravity.textContent = gravity;
-      this.gravity.classList.toggle('up', run.gravity > 0);
-      this.last.gravity = gravity;
-    }
-    const time = clock(run.time);
-    if (time !== this.last.time) {
-      this.time.textContent = time;
-      this.last.time = time;
-    }
-    const deaths = String(run.deaths);
-    if (deaths !== this.last.deaths) {
-      this.deaths.textContent = deaths;
-      this.last.deaths = deaths;
-    }
+  /** The whole progress stack, from the run's live state. */
+  update(state) {
+    const e = this.els;
+    e.islandIndex.textContent = `${state.islandIndex}/${CONFIG.islandCount}`;
+    e.islandName.textContent = state.islandName;
+    e.cores.textContent = `${state.cores}/${CONFIG.coresToWin}`;
+    e.cores.classList.toggle('lit', state.cores >= CONFIG.coresToWin);
+    e.carried.textContent = `carried ${state.carried} · chain x${state.chain}`;
+    e.mined.textContent = String(state.mined);
+    e.placed.textContent = String(state.placed);
+    e.deaths.textContent = String(state.deaths);
+    e.gravity.textContent = state.gravity === 1 ? 'GRAVITY DOWN' : 'GRAVITY UP';
+    e.gravity.classList.toggle('up', state.gravity !== 1);
+    e.time.textContent = formatClock(state.time);
+    e.score.textContent = formatScore(state.score);
+    e.chain.textContent = `x${state.chain}`;
+    e.warden.textContent = `${state.wardensDown}/${state.wardensTotal}`;
+    e.wardenRow.classList.toggle('hidden', state.wardensTotal === 0);
+    e.feats.textContent = `${state.feats}/${CONFIG.featCount}`;
   }
 
-  showTitle(show) {
-    this.title.classList.toggle('hidden', !show);
-    if (this.shotsEl) this.shotsEl.classList.toggle('hidden', !show);
-    if (show) this.showPlayChrome(true);
-  }
-
-  /** The hotbar and the hint step aside whenever an end card is up, so nothing collides. */
-  showPlayChrome(show) {
-    this.hotbar.classList.toggle('hidden', !show);
-    this.hint.classList.toggle('hidden', !show);
-  }
-
-  hint(text) {
-    if (this.hint.textContent !== text) this.hint.textContent = text;
-  }
-
-  /** The big line the judge reads on a staged frame. */
-  showCaption(main, sub = '') {
-    this.captionMain.textContent = main;
-    this.captionSub.textContent = sub;
-    this.caption.classList.remove('hidden');
+  showCaption(main, sub) {
+    this.els.caption.classList.remove('hidden');
+    this.els.captionMain.textContent = main;
+    this.els.captionSub.textContent = sub ?? '';
   }
 
   hideCaption() {
-    this.caption.classList.add('hidden');
+    this.els.caption.classList.add('hidden');
+    this.els.captionMain.textContent = '';
+    this.els.captionSub.textContent = '';
   }
 
-  /** The "+1 CORE 3/8" line that rises out of a socket when it takes a core. */
-  toast(text) {
-    this.toastEl.textContent = text;
-    this.toastEl.classList.remove('show');
-    void this.toastEl.offsetWidth;
-    this.toastEl.classList.add('show');
-  }
-
-  flash() {
-    this.flashEl.classList.remove('on');
-    void this.flashEl.offsetWidth;
-    this.flashEl.classList.add('on');
-  }
-
-  showCard({ kind = 'loss', eyebrow, title, sub, foot }) {
-    this.card.classList.remove('hidden');
-    this.showPlayChrome(false);
-    this.card.classList.toggle('win', kind === 'win');
-    if (eyebrow !== undefined) this.cardEyebrow.textContent = eyebrow;
-    this.cardTitle.textContent = title;
-    this.cardSub.textContent = sub;
-    this.cardFoot.textContent = foot;
+  /** The end card: kind 'win' tints the title cyan, everything else stays paper white. */
+  showCard({ kind, eyebrow, title, sub, foot, best }) {
+    const e = this.els;
+    // The card owns the frame: the hotbar and the key hint step aside so nothing bleeds through its glass.
+    e.hotbar.classList.add('hidden');
+    e.hotbarPage.classList.add('hidden');
+    e.hint.classList.add('hidden');
+    e.caption.classList.add('hidden');
+    e.card.classList.remove('hidden');
+    e.card.classList.toggle('win', kind === 'win');
+    e.cardEyebrow.textContent = eyebrow;
+    e.cardTitle.textContent = title;
+    e.cardSub.textContent = sub;
+    e.cardFoot.textContent = foot;
+    e.cardBest.textContent = best ?? '';
+    e.cardBest.classList.toggle('hidden', !best);
   }
 
   hideCard() {
-    this.card.classList.add('hidden');
-    this.card.classList.remove('win');
-    this.showPlayChrome(true);
+    this.els.card.classList.add('hidden');
+    this.els.cardBest.classList.add('hidden');
+    this.els.cardBest.textContent = '';
+    this.els.hotbar.classList.remove('hidden');
+    this.els.hotbarPage.classList.remove('hidden');
+    this.els.hint.classList.remove('hidden');
   }
 
-  setPaused(paused) {
-    this.pauseEl.classList.toggle('hidden', !paused);
+  setPaused(on) {
+    this.els.pause.classList.toggle('hidden', !on);
   }
 
-  /** What the screenshot harness reads back, as plain text, for each staged frame. */
-  facts() {
-    return {
-      hud: document.getElementById('hud') ? document.getElementById('hud').innerText : '',
-      caption: this.caption.classList.contains('hidden') ? '' : this.caption.innerText,
-      card: this.card.classList.contains('hidden') ? '' : this.card.innerText,
-    };
+  /** A one-line flash above the crosshair: SOCKET, WARDEN DOWN, a returning core. */
+  toast(text) {
+    const el = this.els.toast;
+    el.textContent = text;
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+    this.toastTimer = 1.2;
+  }
+
+  flash() {
+    const el = this.els.flash;
+    el.classList.remove('on');
+    void el.offsetWidth;
+    el.classList.add('on');
+  }
+
+  /** What the judge's harness reads back as the HUD text. */
+  text() {
+    return this.root.innerText.replace(/\s+/g, ' ').trim();
+  }
+
+  cardText() {
+    return this.els.card.classList.contains('hidden') ? '' : this.els.card.innerText.replace(/\s+/g, ' ').trim();
+  }
+
+  captionText() {
+    return this.els.caption.classList.contains('hidden') ? '' : this.els.caption.innerText.replace(/\s+/g, ' ').trim();
   }
 }

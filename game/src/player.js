@@ -1,119 +1,140 @@
-// player.js — the body you steer: a small AABB that walks, jumps and falls toward whichever way gravity
-// currently points, borrowing its collision test from the world's sparse cells. It owns nothing about the
-// camera angle (main.js holds the look) so a screenshot scene can move the eye without a player at all.
+// Job: the body you play as. Keeps the feet position, the look angles and the velocity, moves WASD along the
+// camera's yaw, jumps against whichever way gravity currently pulls, and resolves every axis against the voxel
+// grid with a small AABB so one-block walls, floors and ceilings all hold. Also carries the warden's knock.
 
-import { CONFIG } from './config.js';
+import { CONFIG, SHRINE } from './config.js';
+import { clamp, lookVector } from './math.js';
 
 export class Player {
   constructor(world) {
     this.world = world;
-    this.x = 0;
-    this.y = 0;
-    this.z = 0;
+    this.pos = { x: 0, y: 9, z: 7 };
     this.vel = { x: 0, y: 0, z: 0 };
-    this.onGround = false;
-    this.walkPhase = 0;
-    this.lastImpact = 0;
+    this.yaw = Math.PI;
+    this.pitch = -0.08;
+    this.grounded = false;
+    this.groundedAt = 0;
+    this.hitFlash = 0;
+    this.hitBy = null;
+    this.pinned = null;
+    this.spawn();
   }
 
-  spawn(x, y, z) {
-    this.x = x;
-    this.y = y;
-    this.z = z;
-    this.vel.x = 0;
-    this.vel.y = 0;
-    this.vel.z = 0;
-    this.onGround = false;
+  spawn() {
+    this.pos = { ...SHRINE.spawn };
+    this.vel = { x: 0, y: 0, z: 0 };
+    this.yaw = 0;
+    this.pitch = -0.05;
+    this.grounded = false;
+    this.hitFlash = 0;
   }
 
-  get eyeY() {
-    return this.y + CONFIG.eyeHeight;
+  /** Place the player exactly (spawn, respawn, staging) and stop the body dead. */
+  moveTo(x, y, z) {
+    this.pos = { x, y, z };
+    this.vel = { x: 0, y: 0, z: 0 };
   }
 
-  /** Does a body of the player's size at this spot overlap a solid cell? */
-  collides(x, y, z) {
-    const hw = CONFIG.playerWidth / 2 - 0.001;
-    const x0 = Math.floor(x - hw);
-    const x1 = Math.floor(x + hw);
-    const y0 = Math.floor(y + 0.001);
-    const y1 = Math.floor(y + CONFIG.playerHeight - 0.001);
-    const z0 = Math.floor(z - hw);
-    const z1 = Math.floor(z + hw);
-    const { world } = this;
-    for (let cx = x0; cx <= x1; cx++) {
-      for (let cy = y0; cy <= y1; cy++) {
-        for (let cz = z0; cz <= z1; cz++) {
-          if (world.solid(cx, cy, cz)) return true;
+  /** The eye, a little above the feet. */
+  eye() {
+    return { x: this.pos.x, y: this.pos.y + CONFIG.player.eye, z: this.pos.z };
+  }
+
+  /** The direction the mouse is pointing, unit length. */
+  facing() {
+    return lookVector(this.yaw, this.pitch);
+  }
+
+  /** A shove away from `from` plus a push along gravity: a warden's hit is enough to lose the island. */
+  knock(from, power = 8.4) {
+    const dx = this.pos.x - from.x;
+    const dz = this.pos.z - from.z;
+    const flat = Math.hypot(dx, dz) || 1;
+    this.vel.x += (dx / flat) * power;
+    this.vel.z += (dz / flat) * power;
+    this.vel.y = -this.world.gravity * 5.2;
+    this.grounded = false;
+    this.hitFlash = 0.45;
+    this.hitBy = 'warden';
+  }
+
+  /** Would the player's box overlap solid rock at this spot? */
+  blocked(x, y, z) {
+    const r = CONFIG.player.radius;
+    const h = CONFIG.player.height;
+    const minX = Math.floor(x - r);
+    const maxX = Math.floor(x + r);
+    const minZ = Math.floor(z - r);
+    const maxZ = Math.floor(z + r);
+    const minY = Math.floor(y + 0.02);
+    const maxY = Math.floor(y + h - 0.02);
+    for (let cx = minX; cx <= maxX; cx++) {
+      for (let cy = minY; cy <= maxY; cy++) {
+        for (let cz = minZ; cz <= maxZ; cz++) {
+          if (this.world.isSolid(cx, cy, cz)) return true;
         }
       }
     }
     return false;
   }
 
-  /** Move on one axis in short steps, stopping at the first contact. */
-  slide(axis, amount) {
-    const steps = Math.max(1, Math.ceil(Math.abs(amount) / CONFIG.subStep));
-    const step = amount / steps;
-    for (let i = 0; i < steps; i++) {
-      const nx = this.x + (axis === 'x' ? step : 0);
-      const ny = this.y + (axis === 'y' ? step : 0);
-      const nz = this.z + (axis === 'z' ? step : 0);
-      if (this.collides(nx, ny, nz)) return false;
-      this.x = nx;
-      this.y = ny;
-      this.z = nz;
-    }
-    return true;
-  }
-
   /**
-   * One fixed step. `move` is already rotated into world space by the caller; `jump` is a held key.
-   * `gravity` is the world's sign (-1 down, +1 up), so every rule below simply inverts with it.
+   * One fixed step. `input` is { forward, right, jump }, each -1, 0 or 1 (jump 0 or 1). Axis by axis, so a wall
+   * stops one direction and leaves the other alone; velocity along gravity is zeroed only by a floor.
    */
-  update(dt, move, jump, gravity) {
-    const wishX = move.x;
-    const wishZ = move.z;
-    const wishLen = Math.hypot(wishX, wishZ);
-    const speed = CONFIG.moveSpeed;
-    const targetX = wishLen > 0 ? (wishX / wishLen) * speed : 0;
-    const targetZ = wishLen > 0 ? (wishZ / wishLen) * speed : 0;
-    const control = this.onGround ? 13 : 13 * CONFIG.airControl;
-    const blend = 1 - Math.exp(-control * dt);
-    this.vel.x += (targetX - this.vel.x) * blend;
-    this.vel.z += (targetZ - this.vel.z) * blend;
-    if (wishLen === 0 && this.onGround) {
-      const friction = Math.exp(-CONFIG.groundFriction * 10 * dt);
-      this.vel.x *= friction;
-      this.vel.z *= friction;
+  update(dt, input) {
+    if (this.pinned) {
+      this.pos = { ...this.pinned };
+      this.vel = { x: 0, y: 0, z: 0 };
+      this.grounded = true;
+      return;
+    }
+    const speed = CONFIG.moveSpeed * (this.grounded ? 1 : CONFIG.airControl + 0.34);
+    const cos = Math.cos(this.yaw);
+    const sin = Math.sin(this.yaw);
+    // Camera-forward on the ground plane is (-sin, 0, -cos); right is (cos, 0, -sin).
+    const wishX = -sin * input.forward + cos * input.right;
+    const wishZ = -cos * input.forward - sin * input.right;
+    const wish = Math.hypot(wishX, wishZ);
+    const targetX = wish > 0 ? (wishX / wish) * speed : 0;
+    const targetZ = wish > 0 ? (wishZ / wish) * speed : 0;
+    const grip = this.grounded ? 16 : 7;
+    this.vel.x += (targetX - this.vel.x) * Math.min(1, grip * dt);
+    this.vel.z += (targetZ - this.vel.z) * Math.min(1, grip * dt);
+
+    const gravity = CONFIG.gravity * this.world.gravity;
+    this.vel.y -= gravity * dt;
+    if (input.jump && this.grounded) {
+      this.vel.y = CONFIG.jumpSpeed * this.world.gravity;
+      this.grounded = false;
+    }
+    this.vel.y = clamp(this.vel.y, -34, 34);
+
+    const steps = Math.max(1, Math.ceil((Math.abs(this.vel.y) + Math.hypot(this.vel.x, this.vel.z)) * dt * 2.2));
+    const h = dt / steps;
+    for (let s = 0; s < steps; s++) {
+      const nx = this.pos.x + this.vel.x * h;
+      if (this.blocked(nx, this.pos.y, this.pos.z)) this.vel.x = 0;
+      else this.pos.x = nx;
+
+      const nz = this.pos.z + this.vel.z * h;
+      if (this.blocked(this.pos.x, this.pos.y, nz)) this.vel.z = 0;
+      else this.pos.z = nz;
+
+      const ny = this.pos.y + this.vel.y * h;
+      if (this.blocked(this.pos.x, ny, this.pos.z)) {
+        const falling = this.vel.y * this.world.gravity > 0;
+        if (falling) {
+          this.grounded = true;
+          this.groundedAt = performance.now();
+        }
+        this.vel.y = 0;
+      } else {
+        this.pos.y = ny;
+        if (this.vel.y * this.world.gravity > 0) this.grounded = false;
+      }
     }
 
-    this.vel.y += gravity * CONFIG.gravity * dt;
-    if (this.vel.y * gravity > CONFIG.terminal) this.vel.y = gravity * CONFIG.terminal;
-
-    if (jump && this.onGround) {
-      this.vel.y = -gravity * CONFIG.jumpSpeed;
-      this.onGround = false;
-    }
-
-    this.slide('x', this.vel.x * dt);
-    this.slide('z', this.vel.z * dt);
-    const moved = this.slide('y', this.vel.y * dt);
-    if (!moved) {
-      if (Math.abs(this.vel.y) > 8) this.lastImpact = Math.abs(this.vel.y);
-      this.vel.y = 0;
-    }
-
-    // Standing on whatever is in the gravity direction.
-    this.onGround = this.collides(this.x, this.y + gravity * 0.05, this.z);
-    if (this.onGround && this.vel.y * gravity > 0) this.vel.y = 0;
-
-    const speedNow = Math.hypot(this.vel.x, this.vel.z);
-    this.walkPhase += speedNow * dt * (this.onGround ? 2.2 : 0.4);
-  }
-
-  /** Out of the playable sky, whichever way the world pulls. */
-  fellOut(gravity) {
-    if (gravity < 0) return this.y < CONFIG.voidY;
-    return this.y > CONFIG.skyCeiling;
+    if (this.hitFlash > 0) this.hitFlash = Math.max(0, this.hitFlash - dt);
   }
 }

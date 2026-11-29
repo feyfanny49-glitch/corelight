@@ -1,7 +1,7 @@
 // serve.ts — a small static server for local play (Node 22, standard library only): `node serve.ts --port 8080`.
-// It serves game/ from this repository, sends the MIME types a browser game needs, refuses every path that
-// climbs out of that folder, and sets no-cache so a reload always shows the latest edit. Development
-// convenience only: it binds 127.0.0.1 and talks to nothing on the network.
+// It serves game/ from this repository with the MIME types a browser game needs, refuses every path that climbs
+// out of that folder, and sets no-cache so a reload always shows the latest edit. Development only: it binds
+// 127.0.0.1 and talks to nothing on the network.
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';

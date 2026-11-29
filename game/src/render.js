@@ -1,16 +1,18 @@
-// render.js — the picture: one InstancedMesh per block type with face brightness baked into vertex colours,
-// a dusk dome shader (indigo overhead, amber at the rim) with two seeded star layers, additive sprites for
-// the cores and the lit sockets, a beam for the win, and a small CPU particle pool for broken blocks.
-// No shadow map, no post-processing, no antialiasing: this has to hold 60 fps on a software rasterizer.
+// Job: the picture. One InstancedMesh per block type with face brightness baked into vertex colours (top bright,
+// underside dark) and a per-block tint, a shader dusk dome with storm cloud sprites and two star layers, thin fog
+// for depth, additive glows on the cores and sockets, the beacon's beam, rain and dust, and a mesh eye per warden.
+// No shadow map, no post-processing, no antialiasing: this has to hold up on a software rasterizer.
 
 import * as THREE from 'three';
-import { CONFIG, PALETTE, FOG, SHRINE } from './config.js';
-import { BLOCKS, TYPE_COUNT, CORE, SOCKET_LIT } from './blocks.js';
+import { BLOCKS, TYPE_COUNT, isBlock } from './blocks.js';
+import { CONFIG, PALETTE, SHRINE } from './config.js';
 import { makeRng } from './rng.js';
 
-const FACE_LIGHT = [0.90, 0.74, 1.0, 0.78, 0.97, 0.66];
+/** How much light each box face gets: +y full, -y in shadow, sides in between. Baked, never lit. */
+const FACE_LIGHT = [0.88, 0.79, 1.0, 0.58, 0.94, 0.72];
+const FACE_SIDE = 0.9;
 
-/** A soft round dot, drawn once into a canvas: every glow and every spark uses it. */
+/** A soft round dot drawn once into a canvas: every glow, star and spark uses it. */
 function dotTexture() {
   const size = 64;
   const canvas = document.createElement('canvas');
@@ -28,6 +30,30 @@ function dotTexture() {
   return texture;
 }
 
+/** A storm cloud: a handful of dark blobs smeared into one soft sheet. */
+function cloudTexture() {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const rng = makeRng(4411);
+  for (let i = 0; i < 16; i++) {
+    const x = size * (0.2 + rng.float(0, 0.6));
+    const y = size * (0.35 + rng.float(0, 0.35));
+    const r = size * rng.float(0.12, 0.3);
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const shade = 60 + Math.floor(rng.float(0, 30));
+    grad.addColorStop(0, `rgba(${shade},${shade + 4},${shade + 18},0.55)`);
+    grad.addColorStop(1, 'rgba(20,20,36,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.NoColorSpace;
+  return texture;
+}
+
 export class View {
   constructor(canvas) {
     THREE.ColorManagement.enabled = false;
@@ -40,35 +66,35 @@ export class View {
     this.renderer.setClearColor(PALETTE.fog, 1);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(PALETTE.fog, FOG.near, FOG.far);
-    this.camera = new THREE.PerspectiveCamera(
-      CONFIG.fov,
-      (window.innerWidth || 1280) / (window.innerHeight || 800),
-      CONFIG.near,
-      CONFIG.far,
-    );
+    this.scene.fog = new THREE.Fog(PALETTE.fog, CONFIG.fogNear, CONFIG.fogFar);
+    this.camera = new THREE.PerspectiveCamera(CONFIG.fov, (window.innerWidth || 1280) / (window.innerHeight || 800), CONFIG.near, CONFIG.far);
     this.camera.rotation.order = 'YXZ';
 
     this.dot = dotTexture();
-    this.material = new THREE.MeshBasicMaterial({ vertexColors: true, fog: true });
-    this.typeGeometry = new Array(TYPE_COUNT).fill(null);
-    this.pool = new Array(TYPE_COUNT).fill(null);
+    this.cloud = cloudTexture();
     this.dummy = new THREE.Object3D();
     this.tint = new THREE.Color();
+    this.meshes = new Array(TYPE_COUNT).fill(null);
+    this.geometries = new Array(TYPE_COUNT).fill(null);
+    this.materials = new Array(TYPE_COUNT).fill(null);
+    this.won = false;
+    this.time = 0;
+    this.viewport = { w: 1280, h: 800 };
 
     this.buildSky();
+    this.buildClouds();
     this.buildStars();
+    this.buildWeather();
     this.buildGlows();
     this.buildBeam();
+    this.buildWardenEyes();
     this.buildParticles();
-    this.beamPhase = 0;
-    this.viewport = { w: 1280, h: 800 };
   }
 
-  // ---------------------------------------------------------------- sky and stars
+  // ------------------------------------------------------------------ sky, clouds, stars, weather
 
   buildSky() {
-    const geometry = new THREE.SphereGeometry(330, 32, 20);
+    const geometry = new THREE.SphereGeometry(340, 32, 20);
     const material = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -77,8 +103,9 @@ export class View {
         uTop: { value: new THREE.Color(PALETTE.skyTop) },
         uMid: { value: new THREE.Color(PALETTE.skyMid) },
         uHorizon: { value: new THREE.Color(PALETTE.skyHorizon) },
+        uLow: { value: new THREE.Color(PALETTE.skyLow) },
         uSun: { value: new THREE.Color(PALETTE.sun) },
-        uSunDir: { value: new THREE.Vector3(-0.62, 0.10, -0.78).normalize() },
+        uSunDir: { value: new THREE.Vector3(-0.66, 0.09, -0.74).normalize() },
       },
       vertexShader: `
         varying vec3 vDir;
@@ -91,18 +118,22 @@ export class View {
         uniform vec3 uTop;
         uniform vec3 uMid;
         uniform vec3 uHorizon;
+        uniform vec3 uLow;
         uniform vec3 uSun;
         uniform vec3 uSunDir;
         varying vec3 vDir;
         void main() {
           vec3 d = normalize(vDir);
-          float h = clamp(d.y, -1.0, 1.0);
-          vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.17, h));
-          col = mix(col, uTop, smoothstep(0.10, 0.72, h));
-          col = mix(col, mix(uMid, uTop, 0.45) * 0.75, smoothstep(0.0, -0.42, h));
-          float halo = pow(max(dot(d, uSunDir), 0.0), 8.0);
-          float core = pow(max(dot(d, uSunDir), 0.0), 64.0);
-          col += uSun * halo * 0.20 + uSun * core * 0.45;
+          float h = d.y;
+          vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.20, h));
+          col = mix(col, uTop, smoothstep(0.12, 0.74, h));
+          col = mix(col, uLow, smoothstep(0.0, -0.55, h));
+          // a darker storm shelf just above the horizon, so the amber reads as weather rather than a sunset poster
+          float shelf = smoothstep(0.02, 0.10, h) * (1.0 - smoothstep(0.12, 0.30, h));
+          col = mix(col, vec3(0.130, 0.096, 0.176), shelf * 0.62);
+          float halo = pow(max(dot(d, uSunDir), 0.0), 7.0);
+          float core = pow(max(dot(d, uSunDir), 0.0), 90.0);
+          col += uSun * halo * 0.22 + uSun * core * 0.55;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -112,17 +143,41 @@ export class View {
     this.scene.add(this.sky);
   }
 
+  buildClouds() {
+    const rng = makeRng(20261129);
+    this.clouds = [];
+    for (let i = 0; i < 22; i++) {
+      const material = new THREE.SpriteMaterial({
+        map: this.cloud,
+        color: PALETTE.cloud,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        fog: false,
+      });
+      const sprite = new THREE.Sprite(material);
+      const angle = rng.float(0, Math.PI * 2);
+      const radius = rng.float(36, 150);
+      const scale = rng.float(26, 62);
+      sprite.position.set(Math.cos(angle) * radius, rng.float(26, 58), Math.sin(angle) * radius);
+      sprite.scale.set(scale, scale * rng.float(0.34, 0.5), 1);
+      sprite.material.rotation = rng.float(-0.2, 0.2);
+      this.scene.add(sprite);
+      this.clouds.push(sprite);
+    }
+  }
+
   buildStars() {
-    const rng = makeRng(913);
     const layers = [
-      { count: 260, radius: 300, size: 2.6, opacity: 0.75 },
-      { count: 140, radius: 280, size: 1.7, opacity: 0.55 },
+      { count: 240, radius: 300, size: 2.4, opacity: 0.8 },
+      { count: 130, radius: 286, size: 1.6, opacity: 0.55 },
     ];
-    this.stars = layers.map((layer) => {
+    this.stars = layers.map((layer, layerIndex) => {
+      const rng = makeRng(880 + layerIndex * 31);
       const positions = new Float32Array(layer.count * 3);
       for (let i = 0; i < layer.count; i++) {
         const theta = rng.float(0, Math.PI * 2);
-        const y = rng.float(0.03, 1.0);
+        const y = rng.float(0.06, 1);
         const r = Math.sqrt(1 - y * y);
         positions[i * 3] = Math.cos(theta) * r * layer.radius;
         positions[i * 3 + 1] = y * layer.radius;
@@ -148,19 +203,88 @@ export class View {
     });
   }
 
-  // ---------------------------------------------------------------- blocks
+  buildWeather() {
+    const rng = makeRng(5150);
+    this.weatherCount = 420;
+    this.weather = [];
+    const positions = new Float32Array(this.weatherCount * 3);
+    for (let i = 0; i < this.weatherCount; i++) {
+      this.weather.push({
+        x: rng.float(-46, 46),
+        y: rng.float(-24, 40),
+        z: rng.float(-46, 46),
+        v: rng.float(3.4, 9.2),
+        warm: rng.chance(0.22),
+      });
+      positions[i * 3] = this.weather[i].x;
+      positions[i * 3 + 1] = this.weather[i].y;
+      positions[i * 3 + 2] = this.weather[i].z;
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.weatherGeometry = geometry;
+    this.rain = new THREE.Points(
+      geometry,
+      new THREE.PointsMaterial({
+        color: PALETTE.rain,
+        size: 0.13,
+        sizeAttenuation: true,
+        map: this.dot,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+      }),
+    );
+    this.rain.frustumCulled = false;
+    this.scene.add(this.rain);
 
+    // A second, warmer drift of dust around the islands: the light is what makes the air visible.
+    this.dustCount = 150;
+    this.dust = [];
+    const dustPositions = new Float32Array(this.dustCount * 3);
+    for (let i = 0; i < this.dustCount; i++) {
+      this.dust.push({ x: rng.float(-34, 34), y: rng.float(-4, 30), z: rng.float(-34, 34), v: rng.float(0.4, 1.4) });
+      dustPositions[i * 3] = this.dust[i].x;
+      dustPositions[i * 3 + 1] = this.dust[i].y;
+      dustPositions[i * 3 + 2] = this.dust[i].z;
+    }
+    const dustGeometry = new THREE.BufferGeometry();
+    dustGeometry.setAttribute('position', new THREE.BufferAttribute(dustPositions, 3));
+    this.dustGeometry = dustGeometry;
+    this.motes = new THREE.Points(
+      dustGeometry,
+      new THREE.PointsMaterial({
+        color: PALETTE.dust,
+        size: 0.1,
+        sizeAttenuation: true,
+        map: this.dot,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        fog: false,
+      }),
+    );
+    this.motes.frustumCulled = false;
+    this.scene.add(this.motes);
+  }
+
+  // ------------------------------------------------------------------ blocks
+
+  /** The box for a type: six faces, each with its own baked brightness and the type's own colour. */
   geometryFor(type) {
-    if (this.typeGeometry[type]) return this.typeGeometry[type];
+    if (this.geometries[type]) return this.geometries[type];
     const def = BLOCKS[type];
-    const geometry = new THREE.BoxGeometry(1, 1, 1);
+    const geometry = new THREE.BoxGeometry(0.985, 0.985, 0.985);
     const count = geometry.attributes.position.count;
     const colors = new Float32Array(count * 3);
     const color = new THREE.Color();
+    const faces = [def.side, def.side, def.top, def.bottom, def.side, def.side];
     for (let face = 0; face < 6; face++) {
-      const base = face === 2 ? def.top : face === 3 ? def.bottom : def.side;
-      const light = FACE_LIGHT[face];
-      color.setHex(base);
+      color.setHex(faces[face]);
+      const light = face === 4 || face === 5 ? FACE_SIDE : FACE_LIGHT[face];
       for (let vertex = 0; vertex < 4; vertex++) {
         const index = (face * 4 + vertex) * 3;
         colors[index] = color.r * light;
@@ -169,37 +293,57 @@ export class View {
       }
     }
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    this.typeGeometry[type] = geometry;
+    this.geometries[type] = geometry;
     return geometry;
   }
 
+  materialFor(type) {
+    if (this.materials[type]) return this.materials[type];
+    const def = BLOCKS[type];
+    const material = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: def.alpha < 1,
+      opacity: def.alpha,
+      depthWrite: def.alpha >= 1,
+      fog: true,
+    });
+    this.materials[type] = material;
+    return material;
+  }
+
   meshFor(type, needed) {
-    let entry = this.pool[type];
+    let entry = this.meshes[type];
     if (entry && entry.capacity >= needed) return entry.mesh;
     if (entry) {
       this.scene.remove(entry.mesh);
       entry.mesh.dispose();
     }
     const capacity = Math.max(48, Math.ceil(needed * 1.4));
-    const mesh = new THREE.InstancedMesh(this.geometryFor(type), this.material, capacity);
+    const mesh = new THREE.InstancedMesh(this.geometryFor(type), this.materialFor(type), capacity);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
     mesh.count = 0;
     this.scene.add(mesh);
-    entry = { mesh, capacity };
-    this.pool[type] = entry;
+    this.meshes[type] = { mesh, capacity };
     return mesh;
   }
 
-  /** Rebuild every instance buffer from the world: solid cells plus the loose blocks in mid-air. */
+  /** A stable 0.9..1.06 brightness wobble per cell, so a wall of one block type still has grain. */
+  tintFor(x, y, z) {
+    const raw = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453;
+    return 0.9 + (raw - Math.floor(raw)) * 0.16;
+  }
+
+  /** Rebuild every instance buffer from the world, then the glows, the eyes and the beam. */
   sync(world) {
     const counts = new Array(TYPE_COUNT).fill(0);
     for (const cell of world.cells.values()) counts[cell.type] += 1;
     for (const body of world.falling) counts[body.type] += 1;
 
     for (let type = 1; type < TYPE_COUNT; type++) {
+      if (!isBlock(type)) continue;
       if (counts[type] === 0) {
-        const entry = this.pool[type];
+        const entry = this.meshes[type];
         if (entry) entry.mesh.count = 0;
         continue;
       }
@@ -213,33 +357,42 @@ export class View {
         this.dummy.scale.set(1, 1, 1);
         this.dummy.updateMatrix();
         mesh.setMatrixAt(index, this.dummy.matrix);
+        const t = this.tintFor(cell.x, cell.y, cell.z);
+        this.tint.setRGB(t, t, t);
+        mesh.setColorAt(index, this.tint);
         index += 1;
       }
       for (const body of world.falling) {
         if (body.type !== type) continue;
         this.dummy.position.set(body.px, body.py, body.pz);
+        this.dummy.rotation.set(body.angle * 0.8, body.angle, body.angle * 0.4);
+        this.dummy.scale.set(1, 1, 1);
         this.dummy.updateMatrix();
         mesh.setMatrixAt(index, this.dummy.matrix);
+        this.tint.setRGB(1.02, 1.02, 1.02);
+        mesh.setColorAt(index, this.tint);
         index += 1;
       }
       mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.computeBoundingSphere) mesh.computeBoundingSphere();
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
-
-    this.syncGlows(world);
+    this.syncCores(world);
+    this.syncSockets(world);
+    this.syncWardens(world);
     this.beam.visible = world.won;
+    this.won = world.won;
   }
 
-  // ---------------------------------------------------------------- glows, sockets, beam
+  // ------------------------------------------------------------------ glows, sockets, beam, eyes
 
   buildGlows() {
-    this.coreGlow = [];
-    this.socketGlow = [];
+    this.coreSprites = [];
+    this.socketLit = [];
     this.socketDim = [];
     for (let i = 0; i < CONFIG.coresToWin; i++) {
-      this.coreGlow.push(this.makeSprite(PALETTE.core, 6.2, 0.55));
-      this.socketGlow.push(this.makeSprite(PALETTE.socket, 3.4, 0.5));
-      this.socketDim.push(this.makeSprite(PALETTE.socket, 1.25, 0.34));
+      this.coreSprites.push(this.makeSprite(PALETTE.core, 4.6, 0.6));
+      this.socketLit.push(this.makeSprite(PALETTE.socket, 2.9, 0.62));
+      this.socketDim.push(this.makeSprite(PALETTE.socket, 1.05, 0.3));
     }
   }
 
@@ -260,18 +413,21 @@ export class View {
     return sprite;
   }
 
-  syncGlows(world) {
+  syncCores(world) {
     world.cores.forEach((core, i) => {
-      const sprite = this.coreGlow[i];
+      const sprite = this.coreSprites[i];
       if (!sprite) return;
       sprite.visible = !core.taken;
       sprite.position.set(core.x + 0.5, core.y + 0.5, core.z + 0.5);
     });
+  }
+
+  syncSockets(world) {
     world.sockets.forEach((socket, i) => {
-      const lit = this.socketGlow[i];
+      const lit = this.socketLit[i];
       const dim = this.socketDim[i];
       const x = socket.x + 0.5;
-      const y = socket.y + 1.06;
+      const y = socket.y + 1.08;
       const z = socket.z + 0.5;
       if (lit) {
         lit.visible = socket.lit;
@@ -286,52 +442,79 @@ export class View {
 
   buildBeam() {
     this.beam = new THREE.Group();
-    const height = 90;
+    const height = 100;
     const outer = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.72, 1.15, height, 12, 1, true),
+      new THREE.CylinderGeometry(0.5, 1.05, height, 12, 1, true),
       new THREE.MeshBasicMaterial({
-        color: PALETTE.beam,
-        transparent: true,
-        opacity: 0.24,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        fog: false,
+        color: PALETTE.beam, transparent: true, opacity: 0.17, blending: THREE.AdditiveBlending,
+        depthWrite: false, side: THREE.DoubleSide, fog: false,
       }),
     );
     const inner = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.20, 0.34, height, 10, 1, true),
+      new THREE.CylinderGeometry(0.13, 0.26, height, 10, 1, true),
       new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        transparent: true,
-        opacity: 0.55,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-        fog: false,
+        color: 0xfff4dd, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending,
+        depthWrite: false, side: THREE.DoubleSide, fog: false,
       }),
     );
     outer.position.y = height / 2;
     inner.position.y = height / 2;
     this.beam.add(outer, inner);
-    this.beamGlow = this.makeSprite(PALETTE.socket, 14, 0.5);
+    this.beamGlow = this.makeSprite(PALETTE.socket, 16, 0.5);
+    this.beamGlow.position.y = 0.4;
     this.beam.add(this.beamGlow);
-    this.beamGlow.position.y = 0.6;
-    this.beam.position.set(0.5, SHRINE.y + SHRINE.beaconHeight + 1, 0.5);
+    this.beam.position.set(SHRINE.x + 0.5, SHRINE.beamBase, SHRINE.z + 0.5);
     this.beam.visible = false;
     this.scene.add(this.beam);
   }
 
-  // ---------------------------------------------------------------- particles
+  buildWardenEyes() {
+    this.eyes = [];
+    for (let i = 0; i < CONFIG.wardenCount; i++) {
+      const group = new THREE.Group();
+      const white = new THREE.Mesh(
+        new THREE.SphereGeometry(0.8, 16, 12),
+        new THREE.MeshBasicMaterial({ color: 0xe9fdff, fog: true }),
+      );
+      const iris = new THREE.Mesh(
+        new THREE.SphereGeometry(0.42, 12, 10),
+        new THREE.MeshBasicMaterial({ color: 0x35d8ec, fog: false }),
+      );
+      const pupil = new THREE.Mesh(
+        new THREE.SphereGeometry(0.2, 10, 8),
+        new THREE.MeshBasicMaterial({ color: 0x0a1018, fog: false }),
+      );
+      iris.position.z = 0.5;
+      pupil.position.z = 0.66;
+      const glow = this.makeSprite(PALETTE.core, 4.6, 0.5);
+      group.add(white, iris, pupil, glow);
+      group.visible = false;
+      this.scene.add(group);
+      this.eyes.push({ group, white, iris, pupil, glow });
+    }
+  }
+
+  syncWardens(world) {
+    const wardens = world.wardens ?? [];
+    this.eyes.forEach((eye, i) => {
+      const warden = wardens[i];
+      const visible = Boolean(warden && warden.alive);
+      eye.group.visible = visible;
+      if (!visible) return;
+      eye.group.position.set(warden.position.x, warden.position.y, warden.position.z);
+      eye.group.rotation.y = warden.spin;
+      const dim = warden.unmoored && !warden.falling;
+      eye.white.material.color.setHex(dim ? 0x8fa4b4 : 0xdffbff);
+      eye.glow.material.opacity = warden.falling ? 0.2 : dim ? 0.25 : 0.45;
+    });
+  }
+
+  // ------------------------------------------------------------------ sparks
 
   buildParticles() {
-    this.particleCount = 380;
-    this.particleState = new Array(this.particleCount).fill(null).map(() => ({
-      life: 0,
-      max: 1,
-      x: 0, y: 0, z: 0,
-      vx: 0, vy: 0, vz: 0,
-      r: 1, g: 1, b: 1,
+    this.particleCount = 320;
+    this.particles = new Array(this.particleCount).fill(null).map(() => ({
+      life: 0, max: 1, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: 1, g: 1, b: 1,
     }));
     this.particleCursor = 0;
     const positions = new Float32Array(this.particleCount * 3);
@@ -341,38 +524,33 @@ export class View {
     geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     this.particleGeometry = geometry;
-    this.particles = new THREE.Points(
+    this.sparks = new THREE.Points(
       geometry,
       new THREE.PointsMaterial({
-        size: 0.24,
-        map: this.dot,
-        vertexColors: true,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        sizeAttenuation: true,
+        size: 0.22, map: this.dot, vertexColors: true, transparent: true,
+        depthWrite: false, blending: THREE.AdditiveBlending, sizeAttenuation: true,
       }),
     );
-    this.particles.frustumCulled = false;
-    this.scene.add(this.particles);
+    this.sparks.frustumCulled = false;
+    this.scene.add(this.sparks);
   }
 
-  /** A burst of sparks at a broken block, coloured by what it was made of. */
-  burst(x, y, z, hex, count = 12, power = 4.4) {
+  /** A burst of chips at a broken block, coloured by what it was made of. */
+  burst(x, y, z, hex, count = 14, power = 4.6) {
     const color = new THREE.Color(hex);
     for (let i = 0; i < count; i++) {
-      const slot = this.particleState[this.particleCursor];
+      const slot = this.particles[this.particleCursor];
       this.particleCursor = (this.particleCursor + 1) % this.particleCount;
-      const a = (i / count) * Math.PI * 2 + Math.random() * 0.6;
-      const up = Math.random() * 0.9 + 0.2;
-      const speed = power * (0.45 + Math.random() * 0.65);
-      slot.x = x + 0.5 + (Math.random() - 0.5) * 0.55;
-      slot.y = y + 0.5 + (Math.random() - 0.5) * 0.55;
-      slot.z = z + 0.5 + (Math.random() - 0.5) * 0.55;
-      slot.vx = Math.cos(a) * speed * 0.6;
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.7;
+      const up = Math.random() * 0.9 + 0.15;
+      const speed = power * (0.4 + Math.random() * 0.7);
+      slot.x = x + 0.5 + (Math.random() - 0.5) * 0.6;
+      slot.y = y + 0.5 + (Math.random() - 0.5) * 0.6;
+      slot.z = z + 0.5 + (Math.random() - 0.5) * 0.6;
+      slot.vx = Math.cos(angle) * speed * 0.65;
       slot.vy = up * speed;
-      slot.vz = Math.sin(a) * speed * 0.6;
-      slot.life = 0.55 + Math.random() * 0.35;
+      slot.vz = Math.sin(angle) * speed * 0.65;
+      slot.life = 0.5 + Math.random() * 0.4;
       slot.max = slot.life;
       slot.r = color.r;
       slot.g = color.g;
@@ -380,20 +558,18 @@ export class View {
     }
   }
 
-  stepParticles(dt, gravity = -1) {
+  stepParticles(dt, gravity = 1) {
     const positions = this.particleGeometry.attributes.position.array;
     const colors = this.particleGeometry.attributes.color.array;
     for (let i = 0; i < this.particleCount; i++) {
-      const p = this.particleState[i];
+      const p = this.particles[i];
       if (p.life <= 0) {
         positions[i * 3 + 1] = -9999;
-        colors[i * 3] = 0;
-        colors[i * 3 + 1] = 0;
-        colors[i * 3 + 2] = 0;
+        colors[i * 3] = colors[i * 3 + 1] = colors[i * 3 + 2] = 0;
         continue;
       }
       p.life -= dt;
-      p.vy += gravity * 9 * dt;
+      p.vy -= gravity * 9 * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
@@ -409,12 +585,7 @@ export class View {
     this.particleGeometry.attributes.color.needsUpdate = true;
   }
 
-  clearParticles() {
-    for (const p of this.particleState) p.life = 0;
-    this.stepParticles(0);
-  }
-
-  // ---------------------------------------------------------------- camera and frame
+  // ------------------------------------------------------------------ camera and frame
 
   setCamera(position, target, fov = CONFIG.fov) {
     this.camera.position.set(position.x, position.y, position.z);
@@ -425,6 +596,13 @@ export class View {
     }
   }
 
+  /** First-person: the eye, then the mouse's yaw and pitch through the camera's YXZ order. */
+  followPlayer(player) {
+    const eye = player.eye();
+    this.camera.position.set(eye.x, eye.y, eye.z);
+    this.camera.rotation.set(player.pitch, player.yaw, 0);
+  }
+
   resize(width, height) {
     this.viewport = { w: width, h: height };
     this.renderer.setSize(width, height, false);
@@ -432,26 +610,58 @@ export class View {
     this.camera.updateProjectionMatrix();
   }
 
-  /** A slow pulse so the beam and the core light look alive even in a frozen frame. */
-  animate(dt) {
-    this.beamPhase += dt;
-    const pulse = 0.5 + Math.sin(this.beamPhase * 2.1) * 0.12;
+  /** The living bits of the frame: glow pulses, the beam, weather drifting with gravity, warden pupils. */
+  animate(dt, world) {
+    this.time += dt;
+    const pulse = 0.5 + Math.sin(this.time * 2.1) * 0.12;
     if (this.beam.visible) {
-      this.beam.children[0].material.opacity = 0.20 + pulse * 0.12;
-      this.beam.children[1].material.opacity = 0.44 + pulse * 0.22;
+      this.beam.children[0].material.opacity = 0.2 + pulse * 0.14;
+      this.beam.children[1].material.opacity = 0.46 + pulse * 0.22;
       this.beamGlow.material.opacity = 0.34 + pulse * 0.2;
     }
-    for (let i = 0; i < this.coreGlow.length; i++) {
-      const sprite = this.coreGlow[i];
+    for (let i = 0; i < this.coreSprites.length; i++) {
+      const sprite = this.coreSprites[i];
       if (!sprite.visible) continue;
-      const wobble = 0.94 + Math.sin(this.beamPhase * 2.6 + i * 1.7) * 0.1;
-      sprite.scale.set(6.2 * wobble, 6.2 * wobble, 1);
+      const wobble = 0.94 + Math.sin(this.time * 2.6 + i * 1.7) * 0.1;
+      sprite.scale.set(4.6 * wobble, 4.6 * wobble, 1);
+    }
+    const gravity = world ? world.gravity : 1;
+    const rain = this.weatherGeometry.attributes.position.array;
+    for (let i = 0; i < this.weather.length; i++) {
+      const drop = this.weather[i];
+      drop.y -= gravity * drop.v * dt;
+      drop.x += dt * 1.4;
+      if (drop.y < -30) drop.y += 70;
+      if (drop.y > 42) drop.y -= 70;
+      if (drop.x > 48) drop.x -= 96;
+      rain[i * 3] = drop.x;
+      rain[i * 3 + 1] = drop.y;
+      rain[i * 3 + 2] = drop.z;
+    }
+    this.weatherGeometry.attributes.position.needsUpdate = true;
+    const dust = this.dustGeometry.attributes.position.array;
+    for (let i = 0; i < this.dust.length; i++) {
+      const mote = this.dust[i];
+      mote.y += Math.sin(this.time * 0.6 + i) * 0.02;
+      mote.x += dt * 0.32;
+      if (mote.x > 36) mote.x -= 72;
+      dust[i * 3] = mote.x;
+      dust[i * 3 + 1] = mote.y;
+      dust[i * 3 + 2] = mote.z;
+    }
+    this.dustGeometry.attributes.position.needsUpdate = true;
+    if (world && world.wardens) {
+      world.wardens.forEach((warden, i) => {
+        const eye = this.eyes[i];
+        if (!eye || !eye.group.visible) return;
+        eye.group.rotation.y = warden.spin;
+      });
     }
   }
 
   render() {
     this.sky.position.copy(this.camera.position);
-    this.stars.forEach((points) => points.position.copy(this.camera.position));
+    for (const points of this.stars) points.position.copy(this.camera.position);
     this.renderer.render(this.scene, this.camera);
   }
 }

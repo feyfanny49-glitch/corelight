@@ -1,15 +1,14 @@
 // ────────────────────────────────────────────────────────────────────────────────────────────────
-//  CORELIGHT  ·  eight glowing cores, one beacon, one sky that pulls whichever way you say
+//  CORELIGHT · v6 · five storm islands, eight cores, three wardens, and gravity you can turn over
 // ────────────────────────────────────────────────────────────────────────────────────────────────
 //
-// A first-person voxel sandbox in the last hour of a day. Five islands drift over a void and eight cyan
-// cores hang under their rock. Mine a core, click it into one of the beacon's eight sockets; the eighth
-// lights the obelisk and sends a beam out of the sky. F reverses the pull: every block a brace does not
-// reach lets go the new way, so a flip is both how you reach an island's underside and how you lose the
-// tower you built without bracing it.
+// Mine eight cores from under five floating islands and click them into the beacon's eight sockets; the
+// eighth fires a beam out of the sky. F flips the pull, and everything a brace is not part of lets go the new
+// way — that is how you reach an island's underside, how you lose a tower you built loose, and the only way
+// to drop a warden: cut its brace tether, then flip.
 //
-// WASD move · SPACE jump · F flip gravity · left click mine · right click place · 1-5 pick a block ·
-// R restart · M sound.  Every frame in screenshots/ is a real render of these rules.
+// WASD move · SPACE jump · F flip · LMB mine · RMB place or socket · 1-9/scroll pick a block · Q page 2 ·
+// R restart · ESC pause · M sound. Four trials (CALM/DRIFT/GALE/VOIDLESS), fifteen feats, live score.
 //
 // This file is the hand-in:
 //   1. copy game/ and screenshots/ into $MAKEFUN_OUTPUT_DIR and write dossier.json beside them;
@@ -28,7 +27,7 @@ import { buildDossier, DossierError } from './vendor/makefun-game.ts';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The gate's limits: what a hand-in may weigh.
+/** The gate's limits: what a hand-in may weigh. */
 const SHOT_BYTES = 262144;
 const SHOT_WIDTH = 1280;
 const SHOT_HEIGHT = 800;

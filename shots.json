@@ -1,6 +1,6 @@
 [
-  { "name": "1-cover.jpg", "scene": "cover", "seed": 7, "note": "title card over the beacon, sockets dark, CORES 0/8, MINED 0, PLACED 0" },
-  { "name": "2-twist.jpg", "scene": "twist", "seed": 7, "note": "mined crater, a braced tower still standing, a nine-block cluster climbing after the flip" },
-  { "name": "3-win.jpg", "scene": "win", "seed": 7, "note": "eight sockets lit, beam leaving the sky, SKY LIT card" },
-  { "name": "4-lost.jpg", "scene": "lost", "seed": 7, "note": "the fall, islands still overhead, YOU FELL OUT OF THE SKY" }
+  { "name": "1-cover.jpg", "scene": "menu", "seed": 7, "note": "systems menu over the beacon: six real counts, GOAL/WIN/LOSE, four trials with a simulated BEST, island roster, feats, controls" },
+  { "name": "2-twist.jpg", "scene": "drift", "seed": 7, "note": "HOLLOW DRIFT after the flip: a real crater, a braced tower still standing, nine unbraced blocks climbing, a warden in shell, WARDEN 1/3" },
+  { "name": "3-win.jpg", "scene": "win", "seed": 7, "note": "eight sockets lit, the beacon beam, SKY LIT with 8/8 cores, five islands, 61,200 and 6:18" },
+  { "name": "4-lost.jpg", "scene": "lost", "seed": 7, "note": "the warden's knock into the void: THE WARDEN TOOK THE SKY, 3/8 cores, island 2/5, 24,300, 2:14" }
 ]
