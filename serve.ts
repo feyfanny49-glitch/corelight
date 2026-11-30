@@ -1,6 +1,6 @@
-// Job: a small static server for local play, Node's standard library only. It serves game/ with the MIME types a
-// browser game needs, refuses any path that climbs out of that folder, and sends no-cache so an edit is visible on
-// reload. Port comes from --port or $PORT. Development only: it binds 127.0.0.1 and talks to nothing.
+// Job: a tiny static server for playing the game locally, using only Node's standard library. It serves game/ with the
+// MIME types a browser module graph needs, refuses any path that climbs out of that folder, and sends no-store so an
+// edit appears on reload. Port comes from --port or $PORT. Development only: loopback, no network calls.
 
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -9,16 +9,13 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
 const argv = process.argv.slice(2);
-const portAt = argv.indexOf('--port');
-const fromFlag = portAt >= 0 ? Number(argv[portAt + 1]) : NaN;
+const portFlag = argv.indexOf('--port');
+const fromFlag = portFlag >= 0 ? Number(argv[portFlag + 1]) : NaN;
 const fromEnv = Number(process.env.PORT);
-const port = Number.isInteger(fromFlag) && fromFlag > 0 && fromFlag < 65536
-  ? fromFlag
-  : Number.isInteger(fromEnv) && fromEnv > 0 && fromEnv < 65536
-    ? fromEnv
-    : 8080;
+const valid = (n) => Number.isInteger(n) && n > 0 && n < 65536;
+const port = valid(fromFlag) ? fromFlag : valid(fromEnv) ? fromEnv : 8080;
 
-const TYPES: Record<string, string> = {
+const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
@@ -38,20 +35,20 @@ const TYPES: Record<string, string> = {
 
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? '/', 'http://localhost');
-  let pathname: string;
+  let pathname;
   try {
     pathname = decodeURIComponent(url.pathname);
   } catch {
-    response.writeHead(400).end('bad request');
+    response.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' }).end('bad request');
     return;
   }
   if (pathname.endsWith('/')) pathname += 'index.html';
   const file = resolve(join(root, normalize(pathname)));
   if (file !== root && !file.startsWith(root + sep)) {
-    response.writeHead(403).end('forbidden');
+    response.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' }).end('forbidden');
     return;
   }
-  let size = 0;
+  let size;
   try {
     const stats = statSync(file);
     if (!stats.isFile()) throw new Error('not a file');
@@ -61,7 +58,7 @@ const server = createServer((request, response) => {
     return;
   }
   response.writeHead(200, {
-    'content-type': TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'content-type': TYPES[extname(file).toLowerCase()] || 'application/octet-stream',
     'content-length': size,
     'cache-control': 'no-store, max-age=0',
   });

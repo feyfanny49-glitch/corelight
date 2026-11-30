@@ -1,6 +1,6 @@
-// Job: the eighteen feats. Each has a predicate over the live run state, so they unlock from what actually happened
-// (mined count, flips, chain, wardens, islands, score, draft picks, wins) and never from a scripted flag. The HUD's
-// FEATS k/18 and the systems overlay's checklist both read this set; newly unlocked ones queue a toast.
+// Job: the eighteen feats. Each one is a predicate over the live run state, so a check unlocks only because something
+// really happened — twenty-five blocks mined, a chain of five, three wardens down, eight upgrades drafted. The HUD's
+// FEATS k/18 and the systems sheet's checklist both read this set, and a fresh unlock queues a toast.
 
 export const FEATS = [
   { id: 'FIRST_CORE', name: 'FIRST CORE', test: (s) => s.coresMined >= 1 },
@@ -37,13 +37,13 @@ export class Feats {
   check(state) {
     for (const feat of FEATS) {
       if (this.unlocked.has(feat.id)) continue;
-      let ok = false;
+      let earned = false;
       try {
-        ok = Boolean(feat.test(state));
+        earned = Boolean(feat.test(state));
       } catch {
-        ok = false;
+        earned = false;
       }
-      if (ok) {
+      if (earned) {
         this.unlocked.add(feat.id);
         this.queue.push(feat);
       }

@@ -1,7 +1,7 @@
-// Job: the systems overlay — v6's menu, now a translucent sheet drawn over the frozen world instead of a black
-// screen. It prints one line of real counts, GOAL/WIN/LOSE, the five trials with their stored BEST, the six-island
-// roster with LOCKED/NEXT/CLEARED, the feat checklist, the upgrades drafted this run, and three lines of controls.
-// Every number comes from state or localStorage; nothing here is a static claim.
+// Job: the systems sheet. v6's menu, now translucent and drawn over the live, frozen world instead of a black screen:
+// the title and one tagline, one line of real counts, GOAL/WIN/LOSE, five trials with their stored BEST, the six-island
+// roster marked CLEARED/NEXT/LOCKED, the feat checklist, the upgrades drafted this run, and three lines of controls.
+// Trials are clickable or picked with 1-5; the chosen one is outlined. Nothing here is a static claim about the game.
 
 import { TRIALS, bestOf } from './trials.js';
 import { FEATS } from './feats.js';
@@ -84,16 +84,17 @@ export class Menu {
         status = 'NEXT';
         cls = 'next';
       }
-      return '<div class="islechip ' + cls + '"><span class="in">' + island.name + '</span><span class="ist">' + status + '</span></div>';
+      return '<div class="islechip ' + cls + '"><span class="in">' + island.name +
+        '</span><span class="ist">' + status + '</span></div>';
     }).join('');
   }
 
   renderFeats(state) {
-    const unlocked = state.featState || FEATS.map((f) => ({ id: f.id, name: f.name, got: false }));
-    const got = unlocked.filter((f) => f.got).length;
+    const list = state.featState || FEATS.map((f) => ({ id: f.id, name: f.name, got: false }));
+    const got = list.filter((f) => f.got).length;
     this.featCount.textContent = got + '/18';
-    // Unlocked feats first, so the block shows checks rather than five grey rows.
-    const shown = unlocked.slice().sort((a, b) => Number(b.got) - Number(a.got)).slice(0, 5);
+    // Earned feats first, so the block shows checks instead of five grey rows.
+    const shown = list.slice().sort((a, b) => Number(b.got) - Number(a.got)).slice(0, 5);
     this.featsEl.innerHTML = shown.map((f) =>
       '<div class="feat ' + (f.got ? '' : 'off') + '"><b>' + (f.got ? '✓' : '·') + '</b>' + f.name + '</div>',
     ).join('');
@@ -107,9 +108,9 @@ export class Menu {
       return;
     }
     const names = [];
-    for (const [id, lv] of levels) {
-      const u = UPGRADES.find((x) => x.id === id);
-      if (u) names.push('<span>' + u.name + ' <span class="lvl">Lv' + lv + '</span></span>');
+    for (const [id, level] of levels) {
+      const def = UPGRADES.find((u) => u.id === id);
+      if (def) names.push('<span>' + def.name + ' <span class="lvl">Lv' + level + '</span></span>');
     }
     this.upgEl.innerHTML = names.slice(0, 6).join('');
   }

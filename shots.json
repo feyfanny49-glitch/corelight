@@ -1,6 +1,6 @@
 [
-  { "name": "1-cover.jpg", "scene": "flip", "seed": 7, "note": "island 2: a mined crater, a braced tower standing, twelve unbraced blocks climbing the new pull, a tetherless warden and the full HUD" },
+  { "name": "1-cover.jpg", "scene": "flip", "seed": 7, "note": "island 2: a mined crater, a braced tower standing, twelve unbraced blocks climbing the new pull, a tetherless warden, and the full HUD" },
   { "name": "2-warden.jpg", "scene": "warden", "seed": 7, "note": "second warden teardown: shell shards in the air, +2000 WARDEN DOWN, WARDEN 2/5" },
-  { "name": "3-systems.jpg", "scene": "systems", "seed": 7, "note": "systems sheet translucent over a live island 2 with crater, tower and warden; trials with stored BEST, roster, feats, upgrades" },
-  { "name": "4-win.jpg", "scene": "win", "seed": 7, "note": "ten sockets lit, beacon beam, SKY LIT card with the run's real score, time, feats and upgrades" }
+  { "name": "3-systems.jpg", "scene": "systems", "seed": 7, "note": "the systems sheet translucent over a live island 2 with crater, tower and warden; trials with stored BEST, roster, feats, upgrades" },
+  { "name": "4-lost.jpg", "scene": "lose", "seed": 7, "note": "the losing frame: a short GALE SPIRE run walks off the rim into the void, RUN OVER with the run's own reason and numbers, DEATHS 1" }
 ]

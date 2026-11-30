@@ -1,7 +1,7 @@
 // Job: the hand-in. It copies game/ and screenshots/ into the output directory, asks make.fun's vendored dossier
-// builder for makefun/dossier/v1 beside them, and under --self-check proves the output is complete: four whole
-// 1280x800 JPEG renders under 256 KiB, a copied game folder byte-identical to this checkout, and a dossier whose text
-// fits the scorer's cap. No network, no package install.
+// builder for a makefun/dossier/v1 document beside them, and under --self-check proves the output is complete: four
+// whole 1280x800 JPEG renders under 256 KiB, a game folder byte-identical to this checkout, and a dossier whose text
+// fits the scorer's cap. No network, no package install; Node's standard library only.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 //   node main.ts --self-check
@@ -19,7 +19,7 @@ const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 const SHOT_BYTES = 262144;
 const SHOT_WIDTH = 1280;
 const SHOT_HEIGHT = 800;
-const SHOT_NAMES = ['1-cover.jpg', '2-warden.jpg', '3-systems.jpg', '4-win.jpg'];
+const SHOT_NAMES = ['1-cover.jpg', '2-warden.jpg', '3-systems.jpg', '4-lost.jpg'];
 const CAPS = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: SHOT_BYTES },
@@ -28,10 +28,8 @@ const CAPS = {
   game_path_max_bytes: 1000,
 };
 
-type Frame = { width: number; height: number; kind: 'jpeg' | 'png' };
-
-/** Read a PNG's IHDR or a JPEG's first start-of-frame marker, without an image library. */
-function frameOf(bytes: Buffer): Frame | null {
+/** Width and height from a PNG's IHDR or a JPEG's first start-of-frame marker, without an image library. */
+function frameOf(bytes) {
   if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
     const width = bytes.readUInt32BE(16);
     const height = bytes.readUInt32BE(20);
@@ -69,10 +67,10 @@ function frameOf(bytes: Buffer): Frame | null {
   return null;
 }
 
-const hasEndMarker = (bytes: Buffer): boolean =>
+const endsCleanly = (bytes) =>
   bytes.length > 4 && bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9;
 
-function walk(dir: string, base = dir, found: Array<{ rel: string; size: number }> = []): Array<{ rel: string; size: number }> {
+function walk(dir, base = dir, found = []) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) walk(full, base, found);
@@ -81,11 +79,11 @@ function walk(dir: string, base = dir, found: Array<{ rel: string; size: number 
   return found;
 }
 
-function selfCheck(): boolean {
+function selfCheck() {
   const root = process.env.MAKEFUN_OUTPUT_DIR ?? join(here, 'out');
-  const notes: string[] = [];
+  const notes = [];
   let ok = true;
-  const fail = (line: string): void => {
+  const fail = (line) => {
     notes.push('FAIL ' + line);
     ok = false;
   };
@@ -108,7 +106,7 @@ function selfCheck(): boolean {
         notes.push(`OK   dossier.json  ${size} bytes, ${images} images, ${textBytes} text bytes`);
       }
     } catch (error) {
-      fail(`dossier.json does not parse (${(error as Error).message})`);
+      fail(`dossier.json does not parse (${error.message})`);
     }
   }
 
@@ -125,7 +123,7 @@ function selfCheck(): boolean {
       const dims = frame ? `${frame.width}x${frame.height}` : 'unreadable';
       const good = frame !== null && frame.kind === 'jpeg'
         && frame.width === SHOT_WIDTH && frame.height === SHOT_HEIGHT
-        && bytes.length <= SHOT_BYTES && hasEndMarker(bytes);
+        && bytes.length <= SHOT_BYTES && endsCleanly(bytes);
       if (!good) fail(`screenshots/${name} is ${dims}, ${bytes.length} bytes (want 1280x800 JPEG <= ${SHOT_BYTES})`);
       else notes.push(`OK   screenshots/${name}  ${dims}  ${bytes.length} bytes`);
     }
@@ -157,10 +155,8 @@ function selfCheck(): boolean {
   }
 
   for (const line of notes) console.log('self-check: ' + line);
-  console.log(
-    'self-check: ' + (ok ? 'PASS' : 'FAIL')
-    + ' (dossier.json + 4 staged 1280x800 JPEG renders under 256 KiB + a complete out/game/)',
-  );
+  console.log('self-check: ' + (ok ? 'PASS' : 'FAIL')
+    + ' (dossier.json + 4 staged 1280x800 JPEG renders under 256 KiB + a complete out/game/)');
   return ok;
 }
 

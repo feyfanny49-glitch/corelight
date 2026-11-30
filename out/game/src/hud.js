@@ -1,7 +1,8 @@
-// Job: the in-run glass. It prints the numbers the judge reads — ISLAND k/6, the island's name and front, CORES,
-// MINED, PLACED, DEATHS, TIME, SCORE, CHAIN, FEATS, WARDEN with HOLDING / NO HOLD — FLIP IT, UPGRADES, and the
-// six-stop route ribbon. It also owns the sixteen-slot hotbar, captions, toasts and the win/lose cards. Every field
-// is written from game state, and cached so a frame never re-writes an unchanged string.
+// Job: the glass over the world. It prints the live run — ISLAND k/6 with the island's name and front, CORES k/10,
+// MINED, PLACED, DEATHS, TIME, SCORE, CHAIN, FEATS, WARDEN with HOLDING or NO HOLD — FLIP IT, UPGRADES — plus the six
+// stop route ribbon, the sixteen-slot hotbar, captions and the end cards. The losing card carries the run's own reason
+// line and its real numbers; every string here comes from game state or from localStorage, and repeated writes are
+// skipped so a frame never churns the DOM.
 
 import { HOTBAR, BLOCKS, cssColor } from './blocks.js';
 import { formatScore, formatTime } from './math.js';
@@ -9,22 +10,22 @@ import { formatScore, formatTime } from './math.js';
 export class Hud {
   constructor() {
     this.root = document.getElementById('hud');
-    this.cache = new Map();
     this.el = {};
     const ids = [
       'hud-island-count', 'hud-island-name', 'hud-weather', 'hud-cores', 'hud-carried', 'hud-chain',
       'hud-mined', 'hud-placed', 'hud-deaths', 'hud-gravity', 'hud-time', 'hud-score-value',
       'hud-feats-value', 'hud-wardens', 'hud-hold', 'hud-upgrades', 'route', 'hotbar', 'hotbar-page',
-      'caption', 'caption-main', 'caption-sub', 'toast', 'card', 'card-eyebrow', 'card-title', 'card-sub',
-      'card-best', 'card-foot', 'hint', 'pause',
+      'caption', 'caption-main', 'caption-sub', 'toast', 'card', 'card-eyebrow', 'card-title',
+      'card-reason', 'card-sub', 'card-best', 'card-foot', 'hint', 'pause',
     ];
     for (const id of ids) this.el[id] = document.getElementById(id);
+    this.cache = new Map();
     this.page = 0;
     this.selected = 0;
     this.routeItems = [];
+    this.cardVisible = false;
     this.buildRoute();
     this.buildHotbar();
-    this.cardVisible = false;
   }
 
   set(id, value) {
@@ -41,6 +42,8 @@ export class Hud {
     this.root.classList.add('hidden');
   }
 
+  // ------------------------------------------------------------------ route ribbon
+
   buildRoute() {
     this.el.route.innerHTML = '';
     this.routeItems = [];
@@ -54,22 +57,24 @@ export class Hud {
   }
 
   setRoute(islands, currentId, clearedIds) {
+    const nextId = Math.min(6, clearedIds.size + 1);
     for (let i = 0; i < this.routeItems.length; i++) {
       const node = this.routeItems[i];
       const island = islands[i];
+      if (!island) continue;
       const index = i + 1;
       let state = 'LOCKED';
-      if (clearedIds.has(island.id)) state = 'CLEARED';
-      else if (index === currentId || (clearedIds.size > 0 && index === Math.min(6, clearedIds.size + 1))) state = 'NEXT';
-      if (index === currentId) state = state === 'CLEARED' ? 'HERE' : 'HERE';
-      const label = state === 'HERE' ? 'HERE' : state;
-      if (node.dataset.state !== state) {
-        node.dataset.state = state;
-        node.className = 'route-item ' + (state === 'HERE' ? 'here' : state === 'CLEARED' ? 'cleared' : state === 'NEXT' ? 'next' : 'locked');
-        node.innerHTML = '<span class="n">' + index + '</span><span class="s">' + label + '</span>';
-      }
+      if (index === currentId) state = 'HERE';
+      else if (clearedIds.has(island.id)) state = 'CLEARED';
+      else if (index === nextId) state = 'NEXT';
+      if (node.dataset.state === state) continue;
+      node.dataset.state = state;
+      node.className = 'route-item ' + state.toLowerCase();
+      node.innerHTML = '<span class="n">' + index + '</span><span class="s">' + state + '</span>';
     }
   }
+
+  // ------------------------------------------------------------------ hotbar
 
   buildHotbar() {
     this.el.hotbar.innerHTML = '';
@@ -85,6 +90,10 @@ export class Hud {
     this.renderHotbar();
   }
 
+  pageKeys() {
+    return HOTBAR.slice(this.page * 9, this.page * 9 + 9);
+  }
+
   renderHotbar() {
     const keys = this.pageKeys();
     for (let i = 0; i < 9; i++) {
@@ -95,17 +104,16 @@ export class Hud {
         continue;
       }
       slot.style.visibility = 'visible';
-      const b = BLOCKS[type];
-      slot.querySelector('.swatch').style.background = cssColor(type, 1);
-      slot.querySelector('.swatch').style.boxShadow = 'inset 0 2px 0 rgba(255,255,255,0.25), 0 0 10px ' + cssColor(type, 0.7);
-      slot.querySelector('.nm').textContent = b.label;
+      const block = BLOCKS[type];
+      const swatch = slot.querySelector('.swatch');
+      swatch.style.background = cssColor(type, 1);
+      swatch.style.boxShadow = 'inset 0 2px 0 rgba(255,255,255,0.25), 0 0 10px ' + cssColor(type, 0.7);
+      slot.querySelector('.nm').textContent = block.label;
       slot.classList.toggle('on', this.page * 9 + i === this.selected);
     }
-    this.el['hotbar-page'].textContent = 'PAGE ' + (this.page + 1) + '/2 · ' + (this.page === 0 ? 'Q OR SCROLL FOR MIRROR · PLASMA · REEF · RUST · SHELL · MOSS · SCORCH' : 'Q FOR PAGE 1 · 10 MIRROR 11 PLASMA 12 REEF');
-  }
-
-  pageKeys() {
-    return HOTBAR.slice(this.page * 9, this.page * 9 + 9);
+    this.el['hotbar-page'].textContent = this.page === 0
+      ? 'PAGE 1/2 · Q OR SCROLL FOR MIRROR · PLASMA · REEF · RUST · SHELL · MOSS · SCORCH'
+      : 'PAGE 2/2 · Q FOR PAGE 1 · 1 MIRROR · 2 PLASMA · 3 REEF · 4 RUST · 5 SHELL · 6 MOSS · 7 SCORCH';
   }
 
   select(index) {
@@ -116,14 +124,15 @@ export class Hud {
   }
 
   cycle(delta) {
-    const n = HOTBAR.length;
-    const next = (this.selected + delta + n) % n;
-    return this.select(next);
+    const total = HOTBAR.length;
+    return this.select((this.selected + delta + total) % total);
   }
 
   currentType() {
     return HOTBAR[this.selected];
   }
+
+  // ------------------------------------------------------------------ live counters
 
   update(state) {
     this.set('hud-island-count', state.islandsCleared + '/6');
@@ -142,6 +151,7 @@ export class Hud {
     this.set('hud-score-value', formatScore(state.score));
     this.set('hud-feats-value', state.feats + '/' + state.featsTotal);
     this.set('hud-wardens', state.wardensDown + '/' + state.wardensTotal);
+
     const hold = this.el['hud-hold'];
     if (state.wardensTotal === 0) {
       hold.className = 'gone';
@@ -154,12 +164,14 @@ export class Hud {
     }
     this.set('hud-upgrades', state.upgrades + '/16');
     this.setRoute(state.islands, state.currentIsland, state.clearedIds);
-    this.el['hint'].textContent = state.won
+
+    this.el.hint.textContent = state.won
       ? 'SKY LIT — R to play again · TAB systems'
       : 'LMB mine · RMB place / socket · F flip gravity · TAB systems · ESC pause';
-    if (state.won) this.el['hint'].classList.add('hidden');
-    else this.el['hint'].classList.remove('hidden');
+    this.el.hint.classList.toggle('hidden', Boolean(state.won));
   }
+
+  // ------------------------------------------------------------------ captions, toasts, cards
 
   setCaption(main, sub = '') {
     this.root.classList.toggle('captioned', Boolean(main));
@@ -170,8 +182,7 @@ export class Hud {
     this.el.caption.classList.remove('hidden');
     this.el['caption-main'].textContent = main;
     this.el['caption-sub'].textContent = sub;
-    if (sub) this.el['caption-sub'].classList.remove('hidden');
-    else this.el['caption-sub'].classList.add('hidden');
+    this.el['caption-sub'].classList.toggle('hidden', !sub);
   }
 
   toast(text, cls = '') {
@@ -190,7 +201,16 @@ export class Hud {
     t.className = 'show';
     t.style.animation = 'none';
     t.style.opacity = '1';
-    t.innerHTML = main + (sub ? '<span style="display:block;font-size:17px;font-weight:700;letter-spacing:0.05em;color:#f4ead7;margin-top:4px">' + sub + '</span>' : '');
+    t.innerHTML = main + (sub
+      ? '<span style="display:block;font-size:17px;font-weight:700;letter-spacing:0.05em;color:#f4ead7;margin-top:4px">' + sub + '</span>'
+      : '');
+  }
+
+  clearToast() {
+    const t = this.el.toast;
+    t.className = '';
+    t.style.animation = 'none';
+    t.style.opacity = '0';
   }
 
   showPause(on) {
@@ -203,22 +223,35 @@ export class Hud {
     this.el.card.classList.add('hidden');
   }
 
-  showCard(kind, title, sub, bestText, foot, eyebrow) {
+  /** One card for both endings; the losing card also carries the reason the run actually ended. */
+  showCard(kind, spec) {
     this.cardVisible = true;
     this.root.classList.add('carded');
     this.el.card.classList.remove('hidden');
     this.el.card.classList.toggle('win', kind === 'win');
     this.el.card.classList.toggle('lose', kind === 'lose');
-    this.set('card-eyebrow', eyebrow || 'RUN OVER');
-    this.el['card-title'].textContent = title;
-    this.el['card-sub'].textContent = sub;
-    if (bestText) {
-      this.el['card-best'].classList.remove('hidden');
-      this.el['card-best'].textContent = bestText;
+    this.set('card-eyebrow', spec.eyebrow || (kind === 'lose' ? 'RUN OVER' : 'BEACON'));
+    this.el['card-title'].textContent = spec.title;
+
+    const reason = this.el['card-reason'];
+    if (spec.reason) {
+      reason.classList.remove('hidden');
+      reason.textContent = spec.reason;
     } else {
-      this.el['card-best'].classList.add('hidden');
+      reason.classList.add('hidden');
+      reason.textContent = '';
     }
-    this.el['card-foot'].textContent = foot;
+
+    this.el['card-sub'].textContent = spec.stats || '';
+    const best = this.el['card-best'];
+    if (spec.best) {
+      best.classList.remove('hidden');
+      best.textContent = spec.best;
+    } else {
+      best.classList.add('hidden');
+      best.textContent = '';
+    }
+    this.el['card-foot'].textContent = spec.foot || (kind === 'win' ? 'R to play again' : 'R to retry');
   }
 
   facts() {
@@ -227,5 +260,10 @@ export class Hud {
       caption: this.el.caption.classList.contains('hidden') ? '' : this.el.caption.innerText.replace(/\n+/g, ' | '),
       card: this.cardVisible ? this.el.card.innerText.replace(/\n+/g, ' | ') : '',
     };
+  }
+
+  /** Kept for callers that only want the formatted clock without importing math. */
+  static time(seconds) {
+    return formatTime(seconds);
   }
 }

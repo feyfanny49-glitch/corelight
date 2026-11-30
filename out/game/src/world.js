@@ -1,13 +1,12 @@
-// Job: the living archipelago. Grows six named islands from the seed, each with its own weather front, hangs ten
-// cores under (or free of) their rock, raises the beacon and its ten sockets, and owns every rule that changes a
-// cell: mining, placing, the support flood that decides what a flip takes, falling bodies, island clearing, and
-// the win/lose counters. It is the only module that writes `cells`; everything else listens to its events.
+// Job: the archipelago and every rule that changes a cell. It grows six named islands from the seed, hangs ten cores
+// from their rock, raises the beacon and its sockets, and owns mining, placing, the brace/anchor support flood, the
+// flip that turns unsupported rock into falling bodies, island clearing and the win/lose counters. Nothing else writes
+// `cells`; every other module listens to the events queued here.
 
-import { CONFIG, ISLANDS, SHRINE, SOCKET_RING } from './config.js';
+import { CONFIG, ISLANDS, SHRINE, SOCKET_RING, WARDEN_DEFS } from './config.js';
 import { TYPE, isBlock } from './blocks.js';
 import { makeRng, noise2 } from './rng.js';
-import { cellKey, clamp, dist } from './math.js';
-import { WARDEN_DEFS } from './config.js';
+import { cellKey, dist } from './math.js';
 
 const NEIGHBORS = [
   [1, 0, 0], [-1, 0, 0],
@@ -20,11 +19,12 @@ export class World {
     this.seed = seed >>> 0;
     this.trial = trial;
     this.cells = new Map();
-    this.falling = [];
     this.cores = [];
     this.sockets = [];
     this.islands = [];
     this.islandsById = new Map();
+    this.wardenBodies = [];
+    this.falling = [];
     this.supported = new Set();
     this.unsupported = [];
     this.events = [];
@@ -40,11 +40,10 @@ export class World {
     this.wardensDown = 0;
     this.shardsCollected = 0;
     this.won = false;
-    this.wardenBodies = [];
-    this.version = 0;
-    this.upgrades = null;
     this.extraSocketOpen = false;
-    this.generate();
+    this.upgrades = null;
+    this.version = 0;
+    this.build();
     this.rebuildSupport(true);
   }
 
@@ -97,11 +96,10 @@ export class World {
 
   // ------------------------------------------------------------------ generation
 
-  generate() {
+  build() {
     for (const def of ISLANDS) this.growIsland(def);
-    this.buildShrine();
-    for (const w of WARDEN_DEFS) this.buildWarden(w);
-    this.dirty = true;
+    this.raiseShrine();
+    for (const def of WARDEN_DEFS) this.buildWarden(def);
   }
 
   growIsland(def) {
@@ -125,13 +123,15 @@ export class World {
     const reach = Math.ceil(def.radius) + 1;
     for (let dx = -reach; dx <= reach; dx++) {
       for (let dz = -reach; dz <= reach; dz++) {
-        const rim = Math.hypot(dx, dz) + (noise2(dx * 0.58, dz * 0.58, def.id * 3.1) - 0.5) * 1.7;
+        const wobble = (noise2(dx * 0.58, dz * 0.58, def.id * 3.1) - 0.5) * 1.7;
+        const rim = Math.hypot(dx, dz) + wobble;
         if (rim > def.radius) continue;
-        const edge = def.radius - rim;
-        const thick = edge < 1.3 ? 2 : edge < 2.7 ? 3 : def.depth;
-        for (let dy = 0; dy < thick; dy++) {
+        const toEdge = def.radius - rim;
+        // The rim thins to two blocks, so the silhouette reads as a broken plate and not a stamped disc.
+        const thickness = toEdge < 1.3 ? 2 : toEdge < 2.7 ? 3 : def.depth;
+        for (let dy = 0; dy < thickness; dy++) {
           let type = def.body;
-          if (dy === thick - 1) type = def.top;
+          if (dy === thickness - 1) type = def.top;
           else if (dy === 0) type = def.under;
           else if (rng.chance(0.14)) type = def.accent;
           this.write(cx + dx, cy + dy, cz + dz, type, { anchor: true, natural: true, island: def.id });
@@ -139,7 +139,7 @@ export class World {
         }
       }
     }
-    // A short keel so the underside reads as rock rather than a cut disc, and gives the tether something to bite.
+    // A short keel: the underside should look like torn rock, and it gives each tether a stone to bite.
     for (let i = 0; i < 5; i++) {
       const kx = cx + rng.int(-2, 2);
       const kz = cz + rng.int(-2, 2);
@@ -148,14 +148,17 @@ export class World {
     }
     this.islands.push(island);
     this.islandsById.set(island.id, island);
-    for (let c = 0; c < def.cores; c++) this.hangCore(island, def, c, rng);
+    for (let i = 0; i < def.cores; i++) this.hangCore(island, def, i, rng);
   }
 
-  /** Cores hang under the rock, except on STORMHEART where all of them float free: a flip drops them. */
+  /**
+   * A core is a crystal cell under the rock, or — on STORMHEART — a crystal floating in a shell cage above it.
+   * The free kind is why island six is the twist's peak: a flip drops every core still hanging there.
+   */
   hangCore(island, def, index, rng) {
     const id = this.cores.length;
-    let cell = null;
     const angle = (index / Math.max(1, def.cores)) * Math.PI * 2 + rng.float(0.4, 1.2);
+    let cell = null;
     if (def.looseCores) {
       const reach = def.radius * rng.float(0.5, 0.75);
       const x = Math.round(island.center.x + Math.cos(angle) * reach);
@@ -174,14 +177,16 @@ export class World {
     }
     if (!cell) return;
     const core = {
-      id, island: island.id, x: cell.x, y: cell.y, z: cell.z, taken: false, socketed: false,
-      loose: Boolean(def.looseCores), home: { x: cell.x, y: cell.y, z: cell.z },
+      id, island: island.id, x: cell.x, y: cell.y, z: cell.z,
+      taken: false, socketed: false, falling: false, respawnAt: 0,
+      loose: Boolean(def.looseCores),
+      home: { x: cell.x, y: cell.y, z: cell.z },
     };
     this.cores.push(core);
     island.cores.push(id);
   }
 
-  buildShrine() {
+  raiseShrine() {
     const { x, y, z, daisRadius } = SHRINE;
     const reach = Math.ceil(daisRadius);
     for (let dx = -reach; dx <= reach; dx++) {
@@ -193,95 +198,94 @@ export class World {
     for (let i = 0; i < 10; i++) {
       const ring = SOCKET_RING[i];
       this.write(ring.x, SHRINE.socketY - 1, ring.z, TYPE.MOSS, { anchor: true, fixed: true, natural: true, island: 1 });
-      this.write(ring.x, SHRINE.socketY, ring.z, TYPE.SLATE, {
-        anchor: true, fixed: true, socket: i, island: 1,
+      this.write(ring.x, SHRINE.socketY, ring.z, TYPE.SLATE, { anchor: true, fixed: true, socket: i, island: 1 });
+      this.sockets.push({
+        index: i, x: ring.x, y: SHRINE.socketY, z: ring.z,
+        lit: false, coreId: null, key: cellKey(ring.x, SHRINE.socketY, ring.z),
       });
-      this.sockets.push({ index: i, x: ring.x, y: SHRINE.socketY, z: ring.z, lit: false, coreId: null, cellKey: cellKey(ring.x, SHRINE.socketY, ring.z) });
     }
     for (let oy = SHRINE.obeliskFrom; oy <= SHRINE.obeliskTo; oy++) {
-      const type = oy === SHRINE.obeliskTo ? TYPE.EMBER : TYPE.SAND;
-      this.write(x, oy, z, type, { anchor: true, fixed: true, island: 1 });
+      this.write(x, oy, z, oy === SHRINE.obeliskTo ? TYPE.EMBER : TYPE.SAND, { anchor: true, fixed: true, island: 1 });
     }
   }
 
-  /** Open the eleventh socket, granted by the EXTRA SOCKET draft. */
+  /** The EXTRA SOCKET draft opens the eleventh ring stone; it accepts a core like any other. */
   openExtraSocket() {
     if (this.extraSocketOpen) return;
     this.extraSocketOpen = true;
     const ring = SOCKET_RING[10];
     this.write(ring.x, SHRINE.socketY, ring.z, TYPE.MOSS, { anchor: true, fixed: true, socket: 10, island: 1 });
-    this.sockets.push({ index: 10, x: ring.x, y: SHRINE.socketY, z: ring.z, lit: false, coreId: null, cellKey: cellKey(ring.x, SHRINE.socketY, ring.z) });
+    this.sockets.push({
+      index: 10, x: ring.x, y: SHRINE.socketY, z: ring.z,
+      lit: false, coreId: null, key: cellKey(ring.x, SHRINE.socketY, ring.z),
+    });
     this.emit('socket-open', { index: 10 });
   }
 
   // ------------------------------------------------------------------ support and the flip
 
   /**
-   * What holds. Anchors (island rock, the beacon) and braces seed the supported set. Support flows away from
-   * gravity: with gravity pulling down, a cell holds the one above it; flipped, it holds the one below. A brace
-   * additionally bolts its whole built structure in every direction, which is why a braced tower stands through
-   * a flip and a plain one does not.
+   * Recompute what holds. Anchors (island rock, the beacon) seed the supported set; support then flows away from the
+   * current pull, meaning a cell carries the one behind it. A BRACE additionally bolts its whole built structure in
+   * every direction, which is exactly why a braced tower survives a flip and a plain stack does not.
    */
   rebuildSupport(silent = false) {
-    const sup = new Set();
+    const supported = new Set();
     const queue = [];
-    const solid = this.cells;
 
-    for (const cell of solid.values()) {
+    for (const cell of this.cells.values()) {
       if (cell.warden || cell.tether) continue;
       if (cell.anchor || cell.fixed) {
-        sup.add(cellKey(cell.x, cell.y, cell.z));
+        supported.add(cellKey(cell.x, cell.y, cell.z));
         queue.push(cell);
       }
     }
 
-    // Braces: flood their structure in all directions, through built (non-natural) cells only.
-    const braceSeen = new Set();
-    for (const cell of solid.values()) {
-      if (cell.warden || cell.tether) continue;
-      if (cell.type !== TYPE.BRACE) continue;
-      const startKey = cellKey(cell.x, cell.y, cell.z);
-      if (braceSeen.has(startKey)) continue;
+    // Braces flood through built cells only, so a brace can never anchor natural rock.
+    const braced = new Set();
+    for (const cell of this.cells.values()) {
+      if (cell.type !== TYPE.BRACE || cell.warden || cell.tether) continue;
+      const start = cellKey(cell.x, cell.y, cell.z);
+      if (braced.has(start)) continue;
       const stack = [cell];
-      braceSeen.add(startKey);
+      braced.add(start);
       while (stack.length) {
         const c = stack.pop();
-        const ck = cellKey(c.x, c.y, c.z);
-        if (!sup.has(ck)) {
-          sup.add(ck);
+        const key = cellKey(c.x, c.y, c.z);
+        if (!supported.has(key)) {
+          supported.add(key);
           queue.push(c);
         }
         for (const [dx, dy, dz] of NEIGHBORS) {
-          const n = solid.get(cellKey(c.x + dx, c.y + dy, c.z + dz));
-          if (!n || n.warden || n.tether || n.natural) continue;
-          const nk = cellKey(n.x, n.y, n.z);
-          if (braceSeen.has(nk)) continue;
-          braceSeen.add(nk);
-          stack.push(n);
+          const next = this.cells.get(cellKey(c.x + dx, c.y + dy, c.z + dz));
+          if (!next || next.warden || next.tether || next.natural) continue;
+          const nextKey = cellKey(next.x, next.y, next.z);
+          if (braced.has(nextKey)) continue;
+          braced.add(nextKey);
+          stack.push(next);
         }
       }
     }
 
-    // Directional flood, away from the pull.
-    const down = this.gravity > 0;
+    const pullDown = this.gravity > 0;
     while (queue.length) {
       const c = queue.pop();
       for (const [dx, dy, dz] of NEIGHBORS) {
-        if (down ? dy < 0 : dy > 0) continue;
-        const n = solid.get(cellKey(c.x + dx, c.y + dy, c.z + dz));
-        if (!n || n.warden || n.tether) continue;
-        const nk = cellKey(n.x, n.y, n.z);
-        if (sup.has(nk)) continue;
-        sup.add(nk);
-        queue.push(n);
+        if (pullDown ? dy < 0 : dy > 0) continue;
+        const next = this.cells.get(cellKey(c.x + dx, c.y + dy, c.z + dz));
+        if (!next || next.warden || next.tether) continue;
+        const key = cellKey(next.x, next.y, next.z);
+        if (supported.has(key)) continue;
+        supported.add(key);
+        queue.push(next);
       }
     }
 
-    this.supported = sup;
+    this.supported = supported;
     const loose = [];
-    for (const cell of solid.values()) {
+    for (const cell of this.cells.values()) {
       if (cell.anchor || cell.fixed || cell.warden || cell.tether) continue;
-      if (!sup.has(cellKey(cell.x, cell.y, cell.z))) loose.push(cell);
+      if (!supported.has(cellKey(cell.x, cell.y, cell.z))) loose.push(cell);
     }
     this.unsupported = loose;
     if (!silent) this.version += 1;
@@ -291,46 +295,39 @@ export class World {
     return this.supported.has(cellKey(cell.x, cell.y, cell.z));
   }
 
-  /** F turns the pull over. Everything the support flood no longer reaches becomes a falling body. */
+  /** F. The pull turns over, and every cell the flood no longer reaches becomes a body. */
   flip() {
     this.gravity *= -1;
     this.flips += 1;
     this.rebuildSupport(true);
-    const bodies = [];
     const doomed = [];
     for (const cell of this.cells.values()) {
       if (cell.anchor || cell.fixed || cell.socket !== null || cell.warden || cell.tether) continue;
       if (cell.core !== null) {
-        // cores are never taken by a flip silently: they fall as cores and can be caught or lost
         doomed.push(cell);
         continue;
       }
       if (this.supported.has(cellKey(cell.x, cell.y, cell.z))) continue;
       doomed.push(cell);
     }
+    let falling = 0;
     for (const cell of doomed) {
       this.cells.delete(cellKey(cell.x, cell.y, cell.z));
       const core = cell.core !== null ? this.cores[cell.core] : null;
-      // A deterministic shove sideways and a slightly different speed per block, so a column lets go as a cloud
-      // of shards instead of falling in formation.
+      // A deterministic sideways shove per cell, so a wall lets go as a cloud instead of in formation.
       const jitter = Math.sin(cell.x * 12.9898 + cell.y * 43.128 + cell.z * 78.233) * 43758.5453;
       const j = jitter - Math.floor(jitter);
       const j2 = (j * 7.31) % 1;
-      const body = {
+      this.falling.push({
         type: cell.type,
-        x: cell.x,
-        y: cell.y,
-        z: cell.z,
+        x: cell.x, y: cell.y, z: cell.z,
         vx: (j - 0.5) * 2.4,
-        vz: (j2 - 0.5) * 2.4,
         vy: 1.2 + j2 * 2.2,
+        vz: (j2 - 0.5) * 2.4,
         core: core ? core.id : null,
-        loose: cell.loose,
         age: 0,
-        trail: 0,
-      };
-      this.falling.push(body);
-      bodies.push(body);
+      });
+      falling += 1;
       if (core) {
         core.x = cell.x;
         core.y = cell.y;
@@ -339,105 +336,93 @@ export class World {
       }
     }
     this.version += 1;
-    this.emit('flip', { gravity: this.gravity, falling: bodies.length });
+    this.emit('flip', { gravity: this.gravity, falling });
     this.rebuildSupport();
-    return { gravity: this.gravity, falling: bodies.length };
+    return { gravity: this.gravity, falling };
   }
 
   update(dt) {
-    if (!this.falling.length) {
-      this.updateRespawns(dt);
-      return;
-    }
-    const G = 34;
-    const g = this.gravity;
     const landed = [];
-    const keep = [];
-    for (const body of this.falling) {
-      body.age += dt;
-      body.vy += G * dt * (g > 0 ? -1 : 1);
-      body.x += (body.vx || 0) * dt;
-      body.z += (body.vz || 0) * dt;
-      const prevY = body.y;
-      let ny = body.y + body.vy * dt;
-      const step = g > 0 ? -0.06 : 0.06;
-      let settled = false;
-      let y = body.y;
-      const guard = 90;
-      for (let i = 0; i < guard; i++) {
-        if (g > 0 ? y <= ny : y >= ny) break;
-        y += step;
+    if (this.falling.length) {
+      const keep = [];
+      const dir = this.gravity > 0 ? -1 : 1;
+      for (const body of this.falling) {
+        body.age += dt;
+        body.vy += 34 * dt * (this.gravity > 0 ? -1 : 1);
+        body.x += body.vx * dt;
+        body.z += body.vz * dt;
         const bx = Math.round(body.x);
         const bz = Math.round(body.z);
-        const nextY = g > 0 ? Math.floor(y) : Math.ceil(y);
-        if (this.isSolid(bx, nextY, bz)) {
-          settled = true;
-          break;
+        let y = body.y;
+        const dy = body.vy * dt;
+        const steps = Math.max(1, Math.ceil(Math.abs(dy) / 0.08));
+        let blocked = false;
+        for (let i = 0; i < steps; i++) {
+          if (this.isSolid(bx, Math.round(y) + dir, bz)) {
+            blocked = true;
+            break;
+          }
+          y += dy / steps;
         }
-      }
-      if (settled) {
-        body.y = prevY;
-        landed.push(body);
-        continue;
-      }
-      body.y = ny;
-      if (body.y < CONFIG.voidY || body.y > CONFIG.ceilingY) {
-        if (body.core !== null) {
-          const core = this.cores[body.core];
+        if (blocked) {
+          body.y = Math.round(y);
+          landed.push(body);
+          continue;
+        }
+        body.y = y;
+        if (body.y < CONFIG.voidY || body.y > CONFIG.ceilingY) {
+          const core = body.core !== null ? this.cores[body.core] : null;
           if (core) {
             core.falling = true;
             core.respawnAt = 2.2;
             this.emit('core-lost', { x: body.x, y: body.y, z: body.z });
           }
+          continue;
         }
-        continue;
+        keep.push(body);
       }
-      keep.push(body);
-    }
-    this.falling = keep;
-    if (landed.length) {
+      this.falling = keep;
       for (const body of landed) {
         const bx = Math.round(body.x);
         const by = Math.round(body.y);
         const bz = Math.round(body.z);
-        const cell = this.write(bx, by, bz, body.type, {
-          island: 0, natural: false, loose: true,
-        });
+        if (this.isSolid(bx, by, bz)) continue;
+        const cell = this.write(bx, by, bz, body.type, { natural: false, loose: true });
         if (cell && body.core !== null) {
           const core = this.cores[body.core];
           if (core) {
             cell.core = core.id;
-            core.x = bx; core.y = by; core.z = bz;
+            core.x = bx;
+            core.y = by;
+            core.z = bz;
             core.falling = false;
             core.respawnAt = 0;
           }
         }
         this.emit('land', { x: bx, y: by, z: bz });
       }
-      this.rebuildSupport();
+      // Support only changes when cells land; a still world costs one falling-list check per frame.
+      if (landed.length) this.rebuildSupport();
     }
-    this.updateRespawns(dt);
-    this.rebuildSupport();
+    this.returnLostCores(dt);
   }
 
-  /** Cores that fell into the void drift back after a moment, so a run can still be won. */
-  updateRespawns(dt) {
+  /** A core that fell into the void drifts back to its home cell, so a run is still winnable after a bad flip. */
+  returnLostCores(dt) {
     for (const core of this.cores) {
       if (!core.respawnAt) continue;
       core.respawnAt -= dt;
-      if (core.respawnAt > 0) continue;
+      if (core.respawnAt > 0 || core.taken || core.socketed) continue;
       core.respawnAt = 0;
-      if (core.taken || core.socketed) continue;
       const cell = this.write(core.home.x, core.home.y, core.home.z, TYPE.CRYSTAL, {
         core: core.id, island: core.island, loose: true,
       });
-      if (cell) {
-        core.x = core.home.x;
-        core.y = core.home.y;
-        core.z = core.home.z;
-        core.falling = false;
-        this.emit('core-return', { x: core.x, y: core.y, z: core.z });
-      }
+      if (!cell) continue;
+      core.x = core.home.x;
+      core.y = core.home.y;
+      core.z = core.home.z;
+      core.falling = false;
+      this.emit('core-return', { x: core.x, y: core.y, z: core.z });
     }
   }
 
@@ -450,36 +435,38 @@ export class World {
     if (cell.fixed) return { blocked: 'beacon' };
     this.erase(x, y, z);
     this.mined += 1;
-    const result = { type: cell.type, core: null, warden: cell.warden, tether: cell.tether, x, y, z };
+    const out = { type: cell.type, core: null, warden: cell.warden, tether: cell.tether, x, y, z };
     if (cell.core !== null) {
       const core = this.cores[cell.core];
       if (core && !core.taken) {
         core.taken = true;
         core.falling = false;
-        this.carried.push({ island: core.island, id: core.id, from: 'core' });
+        this.carried.push({ id: core.id, island: core.island, from: 'core' });
         this.coresMined += 1;
         const island = this.islandsById.get(core.island);
         if (island) island.coresTaken += 1;
-        result.core = core.id;
+        out.core = core.id;
         this.emit('core-mined', { island: core.island, x, y, z });
       }
     }
     this.rebuildSupport();
     this.emit('mine', { x, y, z, type: cell.type });
-    return result;
+    return out;
   }
 
-  place(x, y, z, type, opts = {}) {
+  place(x, y, z, type) {
     if (!isBlock(type)) return null;
     if (this.has(x, y, z)) return null;
     if (this.cells.size >= CONFIG.maxCells) return null;
-    const brace = type === TYPE.BRACE || Boolean(this.upgrades && this.upgrades.has('REINFORCE'));
+    const autoBrace = Boolean(this.upgrades && this.upgrades.has('REINFORCE'));
     const cell = this.write(x, y, z, type, {
-      island: 0, natural: false, brace, loose: brace ? false : true,
+      natural: false,
+      brace: type === TYPE.BRACE || autoBrace,
+      loose: !(type === TYPE.BRACE || autoBrace),
     });
     this.placed += 1;
     this.rebuildSupport();
-    this.emit('place', { x, y, z, type, brace });
+    this.emit('place', { x, y, z, type, brace: cell.brace });
     return cell;
   }
 
@@ -497,19 +484,23 @@ export class World {
     return best;
   }
 
+  obviousSocket() {
+    return this.sockets.find((s) => !s.lit) || null;
+  }
+
   socketCore(socket) {
     if (!socket || socket.lit || !this.carried.length) return null;
-    // A warden's bonus core never displaces an island core: islands clear first, bonus cores fill what is left.
-    let pickIndex = this.carried.findIndex((c) => c.island > 0);
-    if (pickIndex < 0) pickIndex = 0;
-    const carried = this.carried.splice(pickIndex, 1)[0];
+    // A warden's bonus core never displaces an island core: island cores clear islands first.
+    let pick = this.carried.findIndex((c) => c.island > 0);
+    if (pick < 0) pick = 0;
+    const carried = this.carried.splice(pick, 1)[0];
     socket.lit = true;
     socket.coreId = carried.id;
     this.socketed += 1;
     const core = this.cores[carried.id];
     if (core) core.socketed = true;
-    const island = this.islandsById.get(carried.island);
     let cleared = null;
+    const island = this.islandsById.get(carried.island);
     if (island) {
       island.coresSocketed += 1;
       if (!island.cleared && island.coresSocketed >= island.cores.length) {
@@ -519,7 +510,10 @@ export class World {
         this.emit('island-cleared', { island: island.id, name: island.name });
       }
     }
-    this.emit('socket', { index: socket.index, island: carried.island, x: socket.x, y: socket.y, z: socket.z, cleared: Boolean(cleared) });
+    this.emit('socket', {
+      index: socket.index, island: carried.island, cleared: Boolean(cleared),
+      x: socket.x, y: socket.y, z: socket.z,
+    });
     if (this.socketed >= 10 && !this.won) {
       this.won = true;
       this.emit('win', {});
@@ -528,10 +522,16 @@ export class World {
   }
 
   addCarriedCore(island = 0, from = 'warden') {
-    this.carried.push({ island, id: -1, from });
+    this.carried.push({ id: -1, island, from });
   }
 
-  // ------------------------------------------------------------------ wardens' bodies
+  dropCarried() {
+    const dropped = this.carried.length;
+    this.carried.length = 0;
+    return dropped;
+  }
+
+  // ------------------------------------------------------------------ warden bodies
 
   buildWarden(def) {
     const island = this.islandsById.get(def.island);
@@ -542,37 +542,39 @@ export class World {
     const eyeY = island.top + (def.boss ? 5.6 : 4.4);
     const shellKeys = [];
     const shellCells = [];
-    const put = (sx, sy, sz) => {
+    const putShell = (sx, sy, sz) => {
       if (this.at(sx, sy, sz)) return;
       const cell = this.write(sx, sy, sz, TYPE.SHELL, {
-        warden: def.id, island: island.id, natural: false, loose: false,
+        warden: def.id, island: island.id, natural: false,
       });
       if (cell) {
         shellKeys.push(cellKey(sx, sy, sz));
         shellCells.push({ x: sx, y: sy, z: sz });
       }
     };
-    const ring = def.boss ? 10 : 7;
-    for (let i = 0; i < ring; i++) {
-      const a = (i / ring) * Math.PI * 2;
+    const plates = def.shells;
+    const ringSize = def.boss ? 8 : 6;
+    for (let i = 0; i < ringSize; i++) {
+      const a = (i / ringSize) * Math.PI * 2;
       const r = def.boss ? 2.8 : 2.05;
-      put(x + Math.round(Math.cos(a) * r), Math.round(eyeY + Math.sin(a) * r * 0.75), z);
+      putShell(x + Math.round(Math.cos(a) * r), Math.round(eyeY + Math.sin(a) * r * 0.75), z);
     }
-    if (def.shells > ring) {
-      for (let i = ring; i < def.shells; i++) {
-        const a = ((i - ring) / Math.max(1, def.shells - ring)) * Math.PI * 2 + 0.6;
-        put(x + Math.round(Math.cos(a) * 0.9), Math.round(eyeY + (def.boss ? 1.7 : 1.2)), z + Math.round(Math.sin(a) * 0.9));
-      }
+    for (let i = ringSize; i < plates; i++) {
+      const a = ((i - ringSize) / Math.max(1, plates - ringSize)) * Math.PI * 2 + 0.6;
+      putShell(
+        x + Math.round(Math.cos(a) * 0.95),
+        Math.round(eyeY + (def.boss ? 1.8 : 1.3)),
+        z + Math.round(Math.sin(a) * 0.95),
+      );
     }
-    // The tether: a visible brace chain from the warden's shell down to the island's top stone.
-    const tether = [];
-    const tetherBottom = island.top + 1;
-    for (let ty = tetherBottom; ty < Math.round(eyeY) - 1; ty++) {
+    // The tether: a visible brace chain from the island's top stone up into the shell.
+    const tetherKeys = [];
+    for (let ty = island.top + 1; ty < Math.round(eyeY) - 1; ty++) {
       if (this.at(x, ty, z)) continue;
       const cell = this.write(x, ty, z, TYPE.BRACE, {
-        warden: 0, tether: def.id, island: island.id, natural: false, brace: false,
+        tether: def.id, island: island.id, natural: false,
       });
-      if (cell) tether.push(cellKey(x, ty, z));
+      if (cell) tetherKeys.push(cellKey(x, ty, z));
     }
     const body = {
       id: def.id,
@@ -583,17 +585,18 @@ export class World {
       baseY: eyeY,
       shellKeys,
       shellCells,
-      tetherKeys: tether,
+      tetherKeys,
       tetherCut: 0,
       patrol: rng.float(0, Math.PI * 2),
       phase: rng.float(0, 6),
       charge: 0,
-      chargeDir: null,
+      chargeState: 0,
+      chargeAim: 0,
+      lunge: { x: 0, y: 0, z: 0 },
+      hitCooldown: 0,
+      shake: 0,
       falling: false,
       down: false,
-      downTimer: 0,
-      vy: 0,
-      shake: 0,
     };
     this.wardenBodies.push(body);
     return body;
@@ -612,7 +615,7 @@ export class World {
     this.rebuildSupport();
   }
 
-  // ------------------------------------------------------------------ state
+  // ------------------------------------------------------------------ read helpers
 
   islandAt(px, py, pz) {
     let best = this.islands[0];
@@ -641,15 +644,9 @@ export class World {
     return { x: isle.center.x + 0.5, y: isle.top + 2.2, z: isle.center.z + 6.5 };
   }
 
-  loseCoreOnDeath() {
-    const lost = this.carried.length;
-    this.carried.length = 0;
-    return lost;
-  }
-
-  markDeath() {
+  markDeath(x = 0, y = 0, z = 0) {
     this.deaths += 1;
-    const isle = this.islandAt(this.playerX ?? 0, this.playerY ?? 0, this.playerZ ?? 0);
+    const isle = this.islandAt(x, y, z);
     if (isle) isle.noDeath = false;
   }
 }

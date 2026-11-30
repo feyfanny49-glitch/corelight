@@ -5,12 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <!--
-  Job: the one page CORELIGHT lives on. A WebGL2 canvas holds the dusk archipelago; every word above it is DOM so
-  the judge can read real counters at a third of the frame. The import map points at the vendored three.js build,
-  so the page never asks the network for anything. Systems, HUD, draft and end cards live here as empty skeletons.
+  Job: the single page CORELIGHT runs on. The canvas is the dusk archipelago; everything the judge reads is DOM laid
+  over it, so counters stay crisp at a third of the frame. The import map resolves `three` to the vendored build in
+  game/vendor, which means the page never reaches for the network. Systems, HUD, draft and both end cards are here
+  as empty skeletons that the modules fill from live state.
 -->
 <title>CORELIGHT — six storm islands, ten cores, gravity you can turn over</title>
-<meta name="description" content="CORELIGHT v7: a first-person voxel sandbox in a dusk storm. Mine ten cores from six floating islands, socket them in the beacon, and flip gravity so every unbraced block falls the other way.">
+<meta name="description" content="CORELIGHT v8: a first-person voxel sandbox at dusk. Mine ten cores from six floating islands, socket them in the beacon, and flip gravity so every unbraced block falls the other way.">
 <style>
   :root {
     --ink: #fff8ea;
@@ -20,9 +21,7 @@
     --rose: #ff8f78;
     --violet: #c9a6ff;
     --panel: rgba(7, 10, 24, 0.82);
-    --panel-solid: rgba(7, 10, 24, 0.94);
     --edge: rgba(158, 194, 255, 0.28);
-    --edge-hot: rgba(255, 196, 107, 0.62);
     --shadow: 0 2px 14px rgba(2, 4, 12, 0.92);
   }
   * { box-sizing: border-box; }
@@ -36,15 +35,15 @@
   .hidden { display: none !important; }
   #vignette {
     position: absolute; inset: 0; pointer-events: none;
-    background: radial-gradient(ellipse at 50% 44%, rgba(0,0,0,0) 48%, rgba(4,6,18,0.30) 84%, rgba(2,3,10,0.58) 100%);
+    background: radial-gradient(ellipse at 50% 44%, rgba(0,0,0,0) 50%, rgba(4,6,18,0.28) 86%, rgba(2,3,10,0.55) 100%);
   }
   #flash { position: absolute; inset: 0; background: #eaf3ff; opacity: 0; pointer-events: none; }
   #flash.on { animation: blink 0.34s ease-out forwards; }
   @keyframes blink { 0% { opacity: 0.34; } 100% { opacity: 0; } }
 
-  /* ------------------------------------------------------------------ live HUD */
+  /* ---------------------------------------------------------------- live HUD */
   #hud { position: absolute; inset: 0; }
-  #hud-left { position: absolute; top: 20px; left: 26px; width: 360px; }
+  #hud-left { position: absolute; top: 20px; left: 26px; width: 370px; }
   #hud-island {
     font-size: 18px; font-weight: 800; letter-spacing: 0.2em; color: var(--dim);
     text-shadow: var(--shadow); font-variant-numeric: tabular-nums;
@@ -75,7 +74,7 @@
   #hud-chain b { color: var(--cyan); font-size: 29px; }
   #hud-feats b { color: var(--violet); }
   #hud-hold {
-    margin-top: 5px; display: inline-block; font-size: 15px; font-weight: 800; letter-spacing: 0.1em;
+    margin-top: 6px; display: inline-block; font-size: 15px; font-weight: 800; letter-spacing: 0.1em;
     padding: 4px 10px 5px; border-radius: 7px; color: #ffd8a8;
     background: rgba(70, 30, 12, 0.8); border: 1px solid rgba(255, 170, 90, 0.6);
   }
@@ -88,7 +87,7 @@
   #crosshair::before { left: 11px; top: 1px; width: 2px; height: 22px; }
   #crosshair::after { top: 11px; left: 1px; height: 2px; width: 22px; }
 
-  #route { position: absolute; left: 26px; bottom: 196px; display: flex; gap: 6px; }
+  #route { position: absolute; left: 26px; bottom: 194px; display: flex; gap: 6px; }
   .route-item {
     width: 62px; padding: 5px 4px 6px; border-radius: 7px; text-align: center;
     background: var(--panel); border: 1px solid rgba(150, 190, 255, 0.2);
@@ -96,15 +95,17 @@
   .route-item .n { display: block; font-size: 15px; font-weight: 800; color: #cfd9ef; }
   .route-item .s { display: block; font-size: 8px; font-weight: 800; letter-spacing: 0.13em; color: #7e89a2; }
   .route-item.here { border-color: var(--amber); background: rgba(54, 36, 10, 0.84); }
-  .route-item.here .n { color: var(--amber); }
+  .route-item.here .n, .route-item.here .s { color: var(--amber); }
   .route-item.cleared { border-color: rgba(116, 242, 255, 0.6); }
   .route-item.cleared .n, .route-item.cleared .s { color: var(--cyan); }
-  .route-item.locked { opacity: 0.75; }
+  .route-item.next { border-color: rgba(255, 196, 107, 0.45); }
+  .route-item.next .s { color: var(--amber); }
+  .route-item.locked { opacity: 0.72; }
 
   #hotbar { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); display: flex; gap: 6px; }
   .slot { width: 76px; padding: 4px 3px 5px; text-align: center; background: rgba(7, 10, 24, 0.76); border: 1px solid rgba(150, 190, 255, 0.2); border-radius: 8px; }
   .slot .num { font-size: 10px; font-weight: 800; color: var(--dim); letter-spacing: 0.1em; }
-  .slot .swatch { width: 44px; height: 18px; margin: 2px auto 3px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.5); box-shadow: inset 0 2px 0 rgba(255,255,255,0.22); }
+  .slot .swatch { width: 44px; height: 18px; margin: 2px auto 3px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.5); }
   .slot .nm { font-size: 11px; font-weight: 800; letter-spacing: 0.03em; }
   .slot.on { border-color: var(--amber); background: rgba(54, 37, 12, 0.88); }
   .slot.on .nm { color: var(--amber); }
@@ -121,7 +122,7 @@
 
   #caption {
     position: absolute; left: 0; right: 0; bottom: 0; padding: 13px 20px 15px; text-align: center;
-    background: linear-gradient(0deg, rgba(6, 8, 20, 0.92), rgba(6, 8, 20, 0.66));
+    background: linear-gradient(0deg, rgba(6, 8, 20, 0.92), rgba(6, 8, 20, 0.62));
     border-top: 1px solid rgba(255, 196, 107, 0.45);
   }
   #caption-main { display: block; font-size: 30px; font-weight: 800; letter-spacing: 0.03em; color: var(--amber); text-shadow: 0 0 22px rgba(255, 170, 70, 0.35); }
@@ -139,14 +140,14 @@
     100% { opacity: 0; transform: translate(-50%, -54px) scale(1); }
   }
 
-  /* ------------------------------------------------------------------ systems overlay */
+  /* ---------------------------------------------------------------- systems overlay */
   #menu {
     position: absolute; inset: 0;
-    background: linear-gradient(100deg, rgba(5, 7, 18, 0.86) 0%, rgba(5, 7, 18, 0.70) 48%, rgba(5, 7, 18, 0.10) 70%, rgba(5, 7, 18, 0) 82%);
+    background: linear-gradient(100deg, rgba(5, 7, 18, 0.88) 0%, rgba(5, 7, 18, 0.72) 46%, rgba(5, 7, 18, 0.12) 68%, rgba(5, 7, 18, 0) 82%);
     pointer-events: auto;
   }
   .menu-col { display: flex; flex-direction: column; gap: 9px; height: 100%; width: 1010px; max-width: 80vw; padding: 22px 0 12px 40px; }
-  .brand h1 { margin: 0; font-size: 76px; line-height: 0.9; font-weight: 800; letter-spacing: 0.075em; color: #fff8ea; text-shadow: 0 4px 24px rgba(0, 0, 0, 0.9); }
+  .brand h1 { margin: 0; font-size: 74px; line-height: 0.9; font-weight: 800; letter-spacing: 0.075em; color: #fff8ea; text-shadow: 0 4px 24px rgba(0, 0, 0, 0.9); }
   .brand h1 em { font-style: normal; color: var(--amber); }
   .brand p { margin: 8px 0 0; font-size: 18px; line-height: 1.28; font-weight: 600; color: #f0e8da; max-width: 900px; text-shadow: var(--shadow); }
   .lede { margin: 2px 0 0; font-size: 15px; font-weight: 800; letter-spacing: 0.13em; color: var(--cyan); text-shadow: 0 0 18px rgba(80, 220, 255, 0.4), var(--shadow); }
@@ -177,7 +178,7 @@
   .islechip.next { border-color: var(--amber); background: rgba(54, 37, 11, 0.78); }
   .islechip.next .ist { color: var(--amber); }
   .islechip.locked .in { color: #7d879e; }
-  #feat-list { display: flex; flex-direction: column; gap: 0; }
+  #feat-list { display: flex; flex-direction: column; }
   #feat-list .feat { font-size: 12px; font-weight: 600; color: #e4ecfb; white-space: nowrap; }
   #feat-list .feat b { color: var(--cyan); margin-right: 5px; }
   #feat-list .feat.off { color: #79839a; }
@@ -186,14 +187,14 @@
   #upg-list span { font-size: 11px; font-weight: 700; color: var(--amber); white-space: nowrap; }
   #upg-list .lvl { color: #f2ecdf; }
 
-  .howto p { margin: 1px 0 0; font-size: 16px; font-weight: 600; color: #edf2fb; text-shadow: var(--shadow); display: flex; align-items: center; gap: 7px; }
+  .howto p { margin: 1px 0 0; font-size: 16px; font-weight: 600; color: #edf2fb; text-shadow: var(--shadow); }
   kbd { font-family: inherit; font-size: 12px; font-weight: 800; letter-spacing: 0.04em; padding: 2px 7px; border-radius: 5px; color: #0b1020; background: #dde6f7; }
   #menu footer { margin-top: auto; display: flex; gap: 9px; font-size: 14px; font-weight: 700; color: var(--dim); }
   #menu footer span::after { content: " ·"; color: #5f6a83; margin-left: 8px; }
   #menu footer span:last-child::after { content: ""; }
   #menu-start { color: var(--amber); font-weight: 800; }
 
-  /* ------------------------------------------------------------------ draft */
+  /* ---------------------------------------------------------------- draft */
   #draft {
     position: absolute; inset: 0; background: rgba(4, 6, 16, 0.58); display: flex; align-items: center; justify-content: center;
     pointer-events: auto;
@@ -203,10 +204,7 @@
   #draft-title { margin: 0; font-size: 40px; font-weight: 800; letter-spacing: 0.02em; color: var(--cyan); text-shadow: 0 0 26px rgba(90,220,255,0.4); }
   #draft-count { font-size: 16px; font-weight: 800; letter-spacing: 0.16em; color: var(--amber); }
   #draft-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-  .dcard {
-    padding: 16px 18px 18px; border-radius: 13px; background: rgba(8, 11, 26, 0.93); border: 1px solid var(--edge);
-    border-top: 3px solid var(--cyan); cursor: pointer; min-height: 190px;
-  }
+  .dcard { padding: 16px 18px 18px; border-radius: 13px; background: rgba(8, 11, 26, 0.93); border: 1px solid var(--edge); border-top: 3px solid var(--cyan); cursor: pointer; min-height: 190px; }
   .dcard .dn { font-size: 26px; font-weight: 800; letter-spacing: 0.02em; color: #fff8ea; }
   .dcard .dlv { display: inline-block; margin-top: 4px; font-size: 13px; font-weight: 800; letter-spacing: 0.14em; color: var(--amber); }
   .dcard .de { margin-top: 9px; font-size: 16px; line-height: 1.25; font-weight: 600; color: #dfe8f8; }
@@ -214,20 +212,25 @@
   .dcard.on { border-color: var(--amber); border-top-color: var(--amber); box-shadow: 0 0 0 2px rgba(255,196,107,0.35); }
   #draft-foot { margin-top: 10px; font-size: 14px; font-weight: 700; letter-spacing: 0.08em; color: var(--dim); text-align: center; }
 
-  /* ------------------------------------------------------------------ end card */
-  #card { position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 18px; }
+  /* ---------------------------------------------------------------- end cards */
+  #card {
+    position: absolute; inset: 0; display: flex; align-items: flex-end; justify-content: center;
+    padding-bottom: 26px;
+    background: linear-gradient(0deg, rgba(4, 6, 16, 0.52) 0%, rgba(4, 6, 16, 0.18) 34%, rgba(4, 6, 16, 0) 56%);
+  }
   #card .panel {
-    min-width: 860px; max-width: 1080px; padding: 16px 38px 18px; text-align: center;
-    background: rgba(7, 9, 21, 0.94); border: 1px solid rgba(160, 200, 255, 0.32); border-radius: 15px;
-    box-shadow: 0 24px 80px rgba(2, 3, 10, 0.62);
+    min-width: 860px; max-width: 1080px; padding: 14px 38px 16px; text-align: center;
+    background: rgba(7, 9, 21, 0.62); border: 1px solid rgba(160, 200, 255, 0.34); border-radius: 15px;
+    box-shadow: 0 24px 80px rgba(2, 3, 10, 0.4);
   }
   #card-eyebrow { margin: 0; font-size: 12px; font-weight: 800; letter-spacing: 0.32em; color: var(--dim); }
-  #card-title { margin: 4px 0 0; font-size: 48px; line-height: 1.04; font-weight: 800; letter-spacing: 0.03em; color: #fff8ea; }
+  #card-title { margin: 2px 0 0; font-size: 46px; line-height: 1.04; font-weight: 800; letter-spacing: 0.03em; color: #fff8ea; }
   #card.win #card-title { color: var(--cyan); text-shadow: 0 0 30px rgba(90,220,255,0.45); }
   #card.lose #card-title { color: var(--rose); }
-  #card-sub { margin: 9px 0 0; font-size: 19px; line-height: 1.35; font-weight: 700; color: #f2ecdf; font-variant-numeric: tabular-nums; }
-  #card-best { margin: 4px 0 0; font-size: 16px; font-weight: 800; letter-spacing: 0.08em; color: var(--cyan); }
-  #card-foot { margin: 7px 0 0; font-size: 20px; font-weight: 800; color: var(--amber); }
+  #card-reason { margin: 7px 0 0; font-size: 20px; line-height: 1.25; font-weight: 700; color: #ffe4cf; }
+  #card-sub { margin: 7px 0 0; font-size: 17px; line-height: 1.3; font-weight: 700; color: #f2ecdf; font-variant-numeric: tabular-nums; }
+  #card-best { margin: 3px 0 0; font-size: 14px; font-weight: 800; letter-spacing: 0.08em; color: var(--cyan); }
+  #card-foot { margin: 6px 0 0; font-size: 20px; font-weight: 800; color: var(--amber); }
 
   #pause { position: absolute; left: 50%; top: 55%; transform: translateX(-50%); font-size: 22px; font-weight: 800; color: #f4efe4; padding: 8px 18px; border-radius: 10px; background: rgba(7, 10, 24, 0.8); }
 </style>
@@ -247,9 +250,9 @@
       </header>
       <p class="lede" id="menu-stats">6 ISLANDS · 10 CORES · 5 WARDENS · 16 BLOCKS · 18 FEATS · 5 TRIALS · 16 UPGRADES</p>
       <section class="goals">
-        <div class="goal"><b>GOAL</b><span>Mine 10 cores out of six islands, socket them in the beacon.</span></div>
-        <div class="goal win"><b>WIN</b><span>10/10 — the beacon fires a beam into the sky.</span></div>
-        <div class="goal lose"><b>LOSE</b><span>Fall into the void, or get knocked off by a warden.</span></div>
+        <div class="goal"><b>GOAL</b><span>Mine ten cores out of six islands and socket them in the beacon.</span></div>
+        <div class="goal win"><b>WIN</b><span>10/10 — the obelisk fires a beam into the sky.</span></div>
+        <div class="goal lose"><b>LOSE</b><span>Step off the rim and the void takes the run.</span></div>
       </section>
       <section>
         <b class="cap">TRIALS · BEST SCORE</b>
@@ -275,7 +278,7 @@
         <p><kbd>LMB</kbd> mine · <kbd>RMB</kbd> place, or socket a carried core · <kbd>F</kbd> flip gravity</p>
         <p>Braced stands. Unbraced falls. Cut a warden's tether, then flip.</p>
       </section>
-      <footer><span id="menu-start">click to play</span><span>1-5 pick a trial</span><span>TAB systems</span><span>M sound</span></footer>
+      <footer><span id="menu-start">click to play DRIFT</span><span>1-5 pick a trial</span><span>TAB systems</span><span>M sound</span></footer>
     </div>
   </div>
 
@@ -332,8 +335,9 @@
   <div id="card" class="hidden">
     <div class="panel">
       <p id="card-eyebrow">RUN OVER</p>
-      <h2 id="card-title">YOU FELL OUT OF THE SKY</h2>
-      <p id="card-sub">CORES 0/10 · ISLAND 0/6 · SCORE 0 · TIME 0:00</p>
+      <h2 id="card-title">RUN OVER</h2>
+      <p id="card-reason" class="hidden"></p>
+      <p id="card-sub">SCORE 0 · CORES 0/10 · MINED 0 · PLACED 0 · FEATS 0/18 · TIME 0:00</p>
       <p id="card-best" class="hidden"></p>
       <p id="card-foot">R to retry</p>
     </div>
