@@ -1,10 +1,10 @@
-// Job: the five wardens. A big drifting eye wrapped in seven to ten mineable plates and moored to its island by a
-// visible brace tether. They patrol, shove you toward the rim, and die only one way: cut the tether, then flip, and the
-// new pull takes the body and breaks it into shards. Between those events the HUD reads this module's HOLDING or
-// NO HOLD — FLIP IT label, which is the twist stated by the game rather than by a caption.
+// Job: the five wardens. A big drifting eye wrapped in mineable shell plates and moored by a visible brace tether.
+// They patrol their island, shove the player off the rim, and a cut tether plus one flip drops them: the body
+// becomes eight to twelve shards, +2000 and a core. STORMHEART (island six) is wider, has ten plates, and winds up
+// a telegraphed charge. The HUD reads this module's HOLDING / NO HOLD state, which is the twist made legible.
 
-import { TRIAL_WARDENS } from './config.js';
-import { dist } from './math.js';
+import { WARDEN_DEFS, TRIAL_WARDENS } from './config.js';
+import { dist, formatScore } from './math.js';
 import { makeRng } from './rng.js';
 
 export class Wardens {
@@ -17,8 +17,8 @@ export class Wardens {
     this.downCount = 0;
     this.onDown = null;
     this.onKnock = null;
+    this.onFeat = null;
     this.aggression = trial === 'ECLIPSE' ? 1.45 : trial === 'VOIDLESS' ? 1.2 : 1;
-
     const active = TRIAL_WARDENS[trial] ?? 2;
     const rng = makeRng(world.seed * 71 + 13);
     for (let i = 0; i < world.wardenBodies.length; i++) {
@@ -28,19 +28,24 @@ export class Wardens {
         body.active = true;
         body.rng = rng;
         body.shellOffsets = body.shellCells.map((c) => ({ dx: c.x - body.x, dy: c.y - body.y, dz: c.z - body.z }));
+        body.tetherTop = body.y - 1;
+        body.shellCount = body.shellCells.length;
         body.chargeTimer = rng.float(3, 7);
+        body.chargeState = 0;
+        body.chargeAim = 0;
+        body.lunge = { x: 0, y: 0, z: 0 };
+        body.hitCooldown = 0;
         this.bodies.push(body);
       } else {
-        // A trial with fewer wardens leaves no shells behind on the islands it does not cover.
         world.removeWardenBody(body);
       }
     }
     world.wardenBodies = this.bodies;
   }
 
-  /** True while at least one tether cell still ties this shell to its island. */
+  /** True while at least one tether cell still ties the shell to its island. */
   hasHold(body) {
-    if (!body || body.down) return false;
+    if (body.down) return false;
     for (const key of body.tetherKeys) {
       const cell = this.world.cells.get(key);
       if (cell && cell.tether === body.id) return true;
@@ -50,9 +55,9 @@ export class Wardens {
 
   cutTether(body, key) {
     if (!body || body.down) return false;
-    const index = body.tetherKeys.indexOf(key);
-    if (index < 0) return false;
-    body.tetherKeys.splice(index, 1);
+    const idx = body.tetherKeys.indexOf(key);
+    if (idx < 0) return false;
+    body.tetherKeys.splice(idx, 1);
     body.tetherCut += 1;
     const [x, y, z] = key.split(',').map(Number);
     this.world.rebuildSupport();
@@ -60,30 +65,31 @@ export class Wardens {
     return true;
   }
 
-  /** WARDEN HOOK takes one extra link per level on top of the one the pick just removed. */
+  /** Cut one more tether cell on top of the one the player just mined (WARDEN HOOK). */
   cutExtraTether(body) {
     if (!body) return;
     for (const key of body.tetherKeys) {
       const cell = this.world.cells.get(key);
-      if (!cell || cell.tether !== body.id) continue;
-      this.world.cells.delete(key);
-      body.tetherKeys = body.tetherKeys.filter((k) => k !== key);
-      this.world.version += 1;
-      this.world.emit('tether-cut', { warden: body.id, x: cell.x, y: cell.y, z: cell.z });
-      return;
+      if (cell && cell.tether === body.id) {
+        this.world.cells.delete(key);
+        body.tetherKeys = body.tetherKeys.filter((k) => k !== key);
+        this.world.version += 1;
+        this.world.emit('tether-cut', { warden: body.id, x: cell.x, y: cell.y, z: cell.z });
+        return;
+      }
     }
   }
 
   damageShell(body, x, y, z) {
     if (!body || body.down) return;
     const key = x + ',' + y + ',' + z;
-    const index = body.shellKeys.indexOf(key);
-    if (index >= 0) body.shellKeys.splice(index, 1);
+    const idx = body.shellKeys.indexOf(key);
+    if (idx >= 0) body.shellKeys.splice(idx, 1);
     body.shake = 0.25;
     this.world.emit('warden-hit', { x, y, z, warden: body.id });
   }
 
-  /** Called on every flip: a body with no tether left is caught by the new pull. */
+  /** Called by the world/main on every flip: an unmoored warden is caught by the new pull. */
   onFlip() {
     let caught = 0;
     for (const body of this.bodies) {
@@ -99,33 +105,32 @@ export class Wardens {
     body.falling = true;
     body.fallTime = 0;
     body.vy = 1.5;
+    body.world = this.world;
     this.world.removeWardenBody(body);
-    this.world.emit('warden-fall', {
-      warden: body.id, x: body.x, y: body.y, z: body.z, gravity: this.world.gravity,
-    });
+    this.world.emit('warden-fall', { warden: body.id, x: body.x, y: body.y, z: body.z, gravity: this.world.gravity });
   }
 
   update(dt, player) {
-    const world = this.world;
+    const w = this.world;
     for (const body of this.bodies) {
       if (body.down) continue;
       if (body.falling) {
         body.fallTime += dt;
-        body.vy += 34 * dt * (world.gravity > 0 ? -1 : 1);
+        body.vy += 34 * dt * (w.gravity > 0 ? -1 : 1);
         body.y += body.vy * dt;
         body.shake = 0.4;
         if (body.fallTime > 0.9 || body.y < -50 || body.y > 96) this.shatter(body);
         continue;
       }
       body.phase += dt;
-      body.patrol += dt * 0.175 * body.def.speed * this.aggression;
+      body.patrol += dt * 0.35 * body.def.speed * 0.5 * this.aggression;
       const orbit = body.def.boss ? 1.4 : 2.2;
       body.x = body.home.x + Math.cos(body.patrol) * orbit;
       body.z = body.home.z + Math.sin(body.patrol * 0.8) * orbit;
       body.y = body.baseY + Math.sin(body.phase * 1.4) * 0.35;
       if (body.shake > 0) body.shake = Math.max(0, body.shake - dt);
 
-      // STORMHEART winds up for one full second of red line and rising tone before it lunges.
+      // STORMHEART's charge: one full second of red line and a rising tone before the lunge.
       if (body.def.boss && player) {
         body.chargeTimer -= dt * this.aggression;
         if (body.chargeState === 0 && body.chargeTimer <= 0) {
@@ -134,7 +139,7 @@ export class Wardens {
             body.chargeState = 1;
             body.chargeAim = 1.0;
             this.audio?.play('charge');
-            world.emit('warden-charge', { warden: body.id, x: body.x, y: body.y, z: body.z });
+            w.emit('warden-charge', { warden: body.id, x: body.x, y: body.y, z: body.z });
           } else {
             body.chargeTimer = 2.5;
           }
@@ -143,9 +148,7 @@ export class Wardens {
           if (body.chargeAim <= 0) {
             body.chargeState = 2;
             body.chargeAim = 0.55;
-            const dx = player.pos.x - body.x;
-            const dy = player.pos.y - body.y;
-            const dz = player.pos.z - body.z;
+            const dx = player.pos.x - body.x, dy = player.pos.y - body.y, dz = player.pos.z - body.z;
             const len = Math.max(1, Math.hypot(dx, dy, dz));
             body.lunge = { x: (dx / len) * 22, y: (dy / len) * 22, z: (dz / len) * 22 };
             this.audio?.play('lunge');
@@ -158,11 +161,11 @@ export class Wardens {
           if (body.chargeAim <= 0) {
             body.chargeState = 0;
             body.chargeTimer = 5.5;
-            body.home = { x: body.x, z: body.z };
+            body.home.x = body.x;
+            body.home.z = body.z;
           }
         }
       }
-
       if (body.hitCooldown > 0) body.hitCooldown -= dt;
       if (player && body.hitCooldown <= 0) {
         const d = dist(body.x, body.y, body.z, player.pos.x, player.pos.y + 0.9, player.pos.z);
@@ -171,15 +174,13 @@ export class Wardens {
           const dx = player.pos.x - body.x;
           const dz = player.pos.z - body.z;
           const len = Math.max(1, Math.hypot(dx, dz));
-          // The shove is away from the body and up, relative to the current pull.
-          player.knock((dx / len) * 9.5, 5.5 * world.gravity, (dz / len) * 9.5);
+          player.knock((dx / len) * 9.5, 5.5 * -w.gravity, (dz / len) * 9.5);
           this.audio?.play('hit');
           this.onKnock?.(body);
-          world.emit('warden-knock', { warden: body.id });
+          w.emit('warden-knock', { warden: body.id });
         }
       }
     }
-
     for (const shard of this.shards) {
       shard.age += dt;
       shard.vy -= 18 * dt;
@@ -196,16 +197,15 @@ export class Wardens {
     body.down = true;
     body.falling = false;
     const rng = body.rng || makeRng(this.world.seed + body.id);
-    const pieces = body.def.boss ? 12 : 8 + (body.id % 3);
-    for (let i = 0; i < pieces; i++) {
-      const angle = (i / pieces) * Math.PI * 2 + rng.float(-0.3, 0.3);
+    const count = body.def.boss ? 12 : 8 + (body.id % 3);
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + rng.float(-0.3, 0.3);
       this.shards.push({
         x: body.x, y: body.y, z: body.z,
-        vx: Math.cos(angle) * rng.float(3, 8),
+        vx: Math.cos(a) * rng.float(3, 8),
         vy: rng.float(2, 8),
-        vz: Math.sin(angle) * rng.float(3, 8),
-        age: 0,
-        spin: rng.float(0, 6),
+        vz: Math.sin(a) * rng.float(3, 8),
+        age: 0, spin: rng.float(0, 6),
         core: i % 4 === 0,
       });
     }
@@ -227,8 +227,13 @@ export class Wardens {
       else noHold += 1;
     }
     if (!holding && !noHold) {
-      return { holding, noHold, label: this.bodies.length ? 'ALL DOWN' : 'NO WARDEN' };
+      const aliveHere = this.bodies.length > 0;
+      return { holding, noHold, label: aliveHere ? 'ALL DOWN' : 'NO WARDEN' };
     }
     return { holding, noHold, label: noHold > 0 ? 'NO HOLD — FLIP IT' : 'HOLDING' };
+  }
+
+  downLabel() {
+    return formatScore(this.downCount);
   }
 }

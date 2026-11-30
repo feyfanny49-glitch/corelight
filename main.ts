@@ -1,7 +1,7 @@
 // Job: the hand-in. It copies game/ and screenshots/ into the output directory, asks make.fun's vendored dossier
-// builder for a makefun/dossier/v1 document beside them, and under --self-check proves the output is complete: four
-// whole 1280x800 JPEG renders under 256 KiB, a game folder byte-identical to this checkout, and a dossier whose text
-// fits the scorer's cap. No network, no package install; Node's standard library only.
+// builder for makefun/dossier/v1 beside them, and under --self-check proves the output is complete: four whole
+// 1280x800 JPEG renders under 256 KiB, a copied game folder byte-identical to this checkout, and a dossier whose text
+// fits the scorer's cap. No network, no package install.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 //   node main.ts --self-check
@@ -28,8 +28,10 @@ const CAPS = {
   game_path_max_bytes: 1000,
 };
 
-/** Width and height from a PNG's IHDR or a JPEG's first start-of-frame marker, without an image library. */
-function frameOf(bytes) {
+type Frame = { width: number; height: number; kind: 'jpeg' | 'png' };
+
+/** Read a PNG's IHDR or a JPEG's first start-of-frame marker, without an image library. */
+function frameOf(bytes: Buffer): Frame | null {
   if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
     const width = bytes.readUInt32BE(16);
     const height = bytes.readUInt32BE(20);
@@ -67,10 +69,10 @@ function frameOf(bytes) {
   return null;
 }
 
-const endsCleanly = (bytes) =>
+const hasEndMarker = (bytes: Buffer): boolean =>
   bytes.length > 4 && bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9;
 
-function walk(dir, base = dir, found = []) {
+function walk(dir: string, base = dir, found: Array<{ rel: string; size: number }> = []): Array<{ rel: string; size: number }> {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) walk(full, base, found);
@@ -79,11 +81,11 @@ function walk(dir, base = dir, found = []) {
   return found;
 }
 
-function selfCheck() {
+function selfCheck(): boolean {
   const root = process.env.MAKEFUN_OUTPUT_DIR ?? join(here, 'out');
-  const notes = [];
+  const notes: string[] = [];
   let ok = true;
-  const fail = (line) => {
+  const fail = (line: string): void => {
     notes.push('FAIL ' + line);
     ok = false;
   };
@@ -106,7 +108,7 @@ function selfCheck() {
         notes.push(`OK   dossier.json  ${size} bytes, ${images} images, ${textBytes} text bytes`);
       }
     } catch (error) {
-      fail(`dossier.json does not parse (${error.message})`);
+      fail(`dossier.json does not parse (${(error as Error).message})`);
     }
   }
 
@@ -123,7 +125,7 @@ function selfCheck() {
       const dims = frame ? `${frame.width}x${frame.height}` : 'unreadable';
       const good = frame !== null && frame.kind === 'jpeg'
         && frame.width === SHOT_WIDTH && frame.height === SHOT_HEIGHT
-        && bytes.length <= SHOT_BYTES && endsCleanly(bytes);
+        && bytes.length <= SHOT_BYTES && hasEndMarker(bytes);
       if (!good) fail(`screenshots/${name} is ${dims}, ${bytes.length} bytes (want 1280x800 JPEG <= ${SHOT_BYTES})`);
       else notes.push(`OK   screenshots/${name}  ${dims}  ${bytes.length} bytes`);
     }
@@ -155,8 +157,10 @@ function selfCheck() {
   }
 
   for (const line of notes) console.log('self-check: ' + line);
-  console.log('self-check: ' + (ok ? 'PASS' : 'FAIL')
-    + ' (dossier.json + 4 staged 1280x800 JPEG renders under 256 KiB + a complete out/game/)');
+  console.log(
+    'self-check: ' + (ok ? 'PASS' : 'FAIL')
+    + ' (dossier.json + 4 staged 1280x800 JPEG renders under 256 KiB + a complete out/game/)',
+  );
   return ok;
 }
 

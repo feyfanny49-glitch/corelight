@@ -1,6 +1,6 @@
-// Job: the numbers the whole archipelago is built from. Six named islands and the weather front each drags with it,
-// the beacon dais and its ring of sockets, the physics a body feels, and the points the judge reads. World, render,
-// player, wardens and scenes import this file; no other module is allowed to invent a coordinate or a score value.
+// Job: one place for every number the archipelago is built from — six named islands and the weather front each
+// one drags with it, the beacon dais and its ten sockets, the physics the player feels, and the metre the judge
+// reads. World, render, player and scenes import this and never redefine a coordinate.
 
 import { TYPE } from './blocks.js';
 
@@ -20,12 +20,12 @@ export const CONFIG = {
   voidY: -58,
   ceilingY: 104,
   maxCells: 6200,
-  chainSeconds: 46,
-  parTime: 600,
+  chainWindow: 46,
+  timePar: 600,
 };
 
-// Each front carries the three sky stops, a fog colour and density, a wind vector (blocks per second, used both by
-// the drifting particles and by the HUD's wind readout), the particle kind, and whether lightning lives here.
+// The six fronts. `wind` is blocks per second, `fog` an exponential density, `sky` the three stops of the dome,
+// `particles` what drifts past the camera, and `flash` whether lightning lives here.
 export const WEATHERS = {
   CLEAR: {
     name: 'CLEAR', sky: ['#171a3c', '#5b3a63', '#ffb066'], fog: 0.0075, fogColor: '#4a3550',
@@ -53,8 +53,8 @@ export const WEATHERS = {
   },
 };
 
-// Island one is the widest and carries the beacon. Every later island sits higher or lower, gets smaller, and is
-// framed by a rougher front. `looseCores` frees all of an island's cores from its rock: a flip drops them.
+// LANTERN ROCK is the largest island and carries the beacon; each later island is smaller, higher or lower, and
+// framed by a harder front. `looseCores` makes every core float free of the rock (STORMHEART only).
 export const ISLANDS = [
   {
     id: 1, name: 'LANTERN ROCK', center: [0, 6, 0], radius: 10.5, depth: 5, cores: 1,
@@ -88,20 +88,20 @@ export const ISLANDS = [
   },
 ];
 
-// The beacon stands on LANTERN ROCK: a slate dais, a ring of ten sockets, and an obelisk to sight the beam up.
+// The beacon on LANTERN ROCK. Ten sockets in a ring, a slate dais, and one extra socket kept dark for the
+// EXTRA SOCKET draft (it accepts a core like any other).
 export const SHRINE = {
   x: 0, y: 11, z: 0, daisRadius: 7.4, socketY: 13, socketRingRadius: 5.2,
   obeliskFrom: 13, obeliskTo: 21, extraSocket: 10,
 };
 
-// Eleventh entry is the dark socket the EXTRA SOCKET draft opens; it sits just outside the ten.
+// A ring of ten sockets, computed once so world and render agree in every scene.
 export const SOCKET_RING = Array.from({ length: 11 }, (_, i) => {
-  const angle = (i / 10) * Math.PI * 2 - Math.PI / 2;
-  const radius = i === 10 ? SHRINE.socketRingRadius + 1.6 : SHRINE.socketRingRadius;
+  const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
   return {
     index: i,
-    x: Math.round(SHRINE.x + Math.cos(angle) * radius),
-    z: Math.round(SHRINE.z + Math.sin(angle) * radius),
+    x: Math.round(SHRINE.x + Math.cos(a) * SHRINE.socketRingRadius),
+    z: Math.round(SHRINE.z + Math.sin(a) * SHRINE.socketRingRadius),
   };
 });
 
@@ -114,8 +114,5 @@ export const WARDEN_DEFS = [
 ];
 
 export const TRIAL_WARDENS = { CALM: 0, DRIFT: 2, GALE: 3, VOIDLESS: 5, ECLIPSE: 5 };
-
-// Chain pays per socket in a row: 2nd, 3rd, 4th, 5th and beyond.
 export const CHAIN_BONUS = [0, 0, 1000, 2000, 4000, 8000];
-
 export const SCORE = { core: 500, island: 1500, warden: 2000, shard: 250, death: -250 };

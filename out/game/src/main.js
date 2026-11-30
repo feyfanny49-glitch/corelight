@@ -1,9 +1,9 @@
-// Job: the loop and the rules that stitch the modules. Systems sheet to run, run to draft, draft back to run, win or a
-// fall to the end card. It owns input (WASD, F, clicks, digits, TAB), the event pump that turns world events into score,
-// feats, sound and draft offers, the clock, the death reason the losing card prints, and the ?shot= path that hands a
-// run to the autopilot, freezes it and publishes window.__shotFacts for the screenshot harness.
+// Job: the loop and the rules that tie modules together — menu to run, run to draft, draft back to run, win or fall
+// to the card. It owns input (WASD, F, clicks, keys), the event pump that turns world events into score, feats,
+// sound and draft offers, the timer, and the `?shot=` staging path that hands the world to the autopilot, freezes
+// it and publishes window.__shotFacts for the screenshot harness.
 
-import { CONFIG, WEATHERS, TRIAL_WARDENS } from './config.js';
+import { CONFIG, WEATHERS } from './config.js';
 import { World } from './world.js';
 import { Player } from './player.js';
 import { Wardens } from './wardens.js';
@@ -20,13 +20,11 @@ import { saveBest } from './trials.js';
 import { BLOCKS } from './blocks.js';
 import { stageShot } from './scenes.js';
 
-// The staged autopilot takes the first of these the dealt cards offer; it never picks off-menu.
+// The order the staged autopilot spends its drafts in; it only ever takes what the three dealt cards offer.
 const AUTO_PREFS = [
   'SOCKET', 'REINFORCE', 'MINE', 'FLIP', 'HOOK', 'MAGNET', 'KEEPER', 'WINGS',
   'SOFT', 'WARP', 'SHARD', 'STORM', 'SCAN', 'COMBO', 'DOUBLE', 'BRACE',
 ];
-
-const TRIAL_KEYS = ['CALM', 'DRIFT', 'GALE', 'VOIDLESS', 'ECLIPSE'];
 
 class Game {
   constructor(opts = {}) {
@@ -45,46 +43,36 @@ class Game {
     this.renderer = new Renderer(this.canvas, this.world);
     this.menu = new Menu(this.audio, (key) => this.chooseTrial(key));
     this.draft = new Draft(this.upgrades, this.audio, (card) => this.pickDraft(card));
-    this.input = this.blankInput();
-
+    this.input = { forward: false, back: false, left: false, right: false, jump: false, sprint: false, mine: false, place: false };
     this.mode = 'menu';
     this.running = false;
     this.frozen = false;
     this.ended = false;
-    this.pausedRun = false;
     this.stageMode = Boolean(opts.shot);
-    this.shotName = opts.shot || '';
-    this.shotState = '';
-    this.shotFacts = null;
-
+    this.pausedRun = false;
     this.clock = 0;
     this.wins = 0;
     this.flipTimer = 0;
     this.mineTimer = 0;
     this.placeTimer = 0;
     this.featTimer = 0;
-    this.weatherOverride = 0;
     this.draftQueue = [];
     this.draftRng = makeRng(this.seed * 99 + 17);
     this.autoPrefs = AUTO_PREFS.slice();
-    this.endIsland = null;
-    this.loseReason = '';
-    this.wardenPopup = false;
-
+    this.shotName = opts.shot || '';
+    this.shotState = '';
+    this.shotFacts = null;
+    this.weatherOverride = 0;
     this.hud.onPickSlot = (i) => this.pickSlot(i);
     this.wireInput();
     this.renderer.onLightning = () => this.flashSky();
-  }
-
-  blankInput() {
-    return { forward: false, back: false, left: false, right: false, jump: false, sprint: false, mine: false, place: false };
   }
 
   // ------------------------------------------------------------------ input
 
   wireInput() {
     const canvas = this.canvas;
-    window.addEventListener('keydown', (e) => this.onKeyDown(e));
+    window.addEventListener('keydown', (e) => this.onKey(e));
     window.addEventListener('keyup', (e) => this.onKeyUp(e));
     window.addEventListener('mousemove', (e) => {
       if (document.pointerLockElement !== canvas) return;
@@ -95,8 +83,8 @@ class Game {
       this.audio.unlock();
       if (this.mode !== 'play') return;
       if (document.pointerLockElement !== canvas) {
-        const request = canvas.requestPointerLock?.();
-        if (request && typeof request.catch === 'function') request.catch(() => {});
+        const req = canvas.requestPointerLock?.();
+        if (req && typeof req.catch === 'function') req.catch(() => {});
       }
       if (e.button === 0) this.input.mine = true;
       if (e.button === 2) this.input.place = true;
@@ -117,9 +105,14 @@ class Game {
       this.startFromMenu();
     });
     document.getElementById('pause').addEventListener('click', () => this.resumeRun());
+    document.addEventListener('pointerlockchange', () => {
+      if (this.mode === 'play' && document.pointerLockElement !== canvas) {
+        // keep playing; a lost lock is not a pause on its own
+      }
+    });
   }
 
-  onKeyDown(e) {
+  onKey(e) {
     const code = e.code;
     if (code === 'Tab') {
       e.preventDefault();
@@ -138,7 +131,8 @@ class Game {
     }
     if (this.mode === 'menu') {
       if (/^Digit[1-5]$/.test(code)) {
-        this.chooseTrial(TRIAL_KEYS[Number(code.slice(5)) - 1]);
+        const key = ['CALM', 'DRIFT', 'GALE', 'VOIDLESS', 'ECLIPSE'][Number(code.slice(5)) - 1];
+        this.chooseTrial(key);
         return;
       }
       if (code === 'Enter' || code === 'Space') { e.preventDefault(); this.startFromMenu(); return; }
@@ -181,7 +175,8 @@ class Game {
       }
     }
     if (/^Digit[1-9]$/.test(code)) {
-      this.pickSlot(this.hud.page * 9 + Number(code.slice(5)) - 1);
+      const n = Number(code.slice(5)) - 1;
+      this.pickSlot(this.hud.page * 9 + n);
     }
   }
 
@@ -230,36 +225,31 @@ class Game {
     this.renderer.setWorld(this.world);
     this.renderer.clearOverride();
     this.renderer.camReady = false;
-    this.renderer.frozen = false;
     this.draftRng = makeRng(this.seed * 99 + 17);
     this.clock = 0;
     this.flipTimer = 0;
     this.mineTimer = 0;
     this.placeTimer = 0;
     this.featTimer = 0;
-    this.weatherOverride = 0;
-    this.draftQueue = [];
     this.ended = false;
     this.frozen = false;
-    this.endIsland = null;
-    this.loseReason = '';
-    this.wardenPopup = false;
+    this.renderer.frozen = false;
+    this.draftQueue = [];
     this.draft.active = false;
     this.draft.root.classList.add('hidden');
     this.menu.hide();
     this.mode = 'play';
     this.running = true;
     this.pausedRun = false;
-    this.input = this.blankInput();
     this.hud.show();
     this.hud.hideCard();
     this.hud.showPause(false);
-    this.hud.clearToast();
     this.hud.setCaption('', '');
     this.hud.buildRoute();
     this.hud.page = 0;
     this.hud.selected = 0;
     this.hud.renderHotbar();
+    this.input = { forward: false, back: false, left: false, right: false, jump: false, sprint: false, mine: false, place: false };
     this.hud.update(this.hudState());
   }
 
@@ -314,7 +304,7 @@ class Game {
     this.world.flip();
     this.wardens.onFlip();
     this.flipTimer = this.upgrades.flipCooldown();
-    if (midAir && this.upgrades.hasWings() && this.upgrades.spendWings()) {
+    if (midAir && this.upgrades.hasVoidWings() && this.upgrades.spendWings()) {
       this.player.wingsTimer = 2.8;
       this.hud.toast('VOID WINGS — held');
       this.audio.play('feat');
@@ -327,25 +317,25 @@ class Game {
 
   tryMine() {
     if (this.mineTimer > 0 || this.mode !== 'play') return null;
-    const ray = raycastVoxel(this.world, this.player.eye(), this.player.looking(), CONFIG.reach, CONFIG.mineStep);
+    const origin = this.player.eye();
+    const dir = this.player.looking();
+    const ray = raycastVoxel(this.world, origin, dir, CONFIG.reach, CONFIG.mineStep);
     if (!ray.hit) return null;
     const result = this.world.mine(ray.x, ray.y, ray.z);
     if (result && !result.blocked) {
       const body = result.warden ? this.wardens.bodies.find((b) => b.id === result.warden) : null;
       if (body) this.wardens.damageShell(body, ray.x, ray.y, ray.z);
       if (result.tether) {
-        const holder = this.wardens.bodies.find((b) => b.id === result.tether);
-        if (holder) {
-          this.wardens.cutTether(holder, ray.x + ',' + ray.y + ',' + ray.z);
-          for (let i = 0; i < this.upgrades.hookLinks(); i++) this.wardens.cutExtraTether(holder);
+        const tbody = this.wardens.bodies.find((b) => b.id === result.tether);
+        if (tbody) {
+          this.wardens.cutTether(tbody, ray.x + ',' + ray.y + ',' + ray.z);
+          const extra = this.upgrades.hookLinks();
+          for (let i = 0; i < extra; i++) this.wardens.cutExtraTether(tbody);
         }
       }
       this.mineTimer = this.upgrades.mineCooldown();
       this.audio.play(result.core !== null ? 'core' : 'mine');
-      this.renderer.burst(
-        ray.x + 0.5, ray.y + 0.5, ray.z + 0.5,
-        BLOCKS[result.type] ? BLOCKS[result.type].color : 0xffffff, 7, 2.6,
-      );
+      this.renderer.burst(ray.x + 0.5, ray.y + 0.5, ray.z + 0.5, BLOCKS[result.type] ? BLOCKS[result.type].color : 0xffffff, 7, 2.6);
       this.pump();
       this.checkFeats();
     } else if (result && result.blocked) {
@@ -369,9 +359,12 @@ class Game {
         return result;
       }
     }
-    const ray = raycastVoxel(this.world, this.player.eye(), this.player.looking(), CONFIG.reach, CONFIG.mineStep);
+    const origin = this.player.eye();
+    const dir = this.player.looking();
+    const ray = raycastVoxel(this.world, origin, dir, CONFIG.reach, CONFIG.mineStep);
     if (!ray.hit) return null;
-    const cell = this.world.place(ray.px, ray.py, ray.pz, this.hud.currentType());
+    const type = this.hud.currentType();
+    const cell = this.world.place(ray.px, ray.py, ray.pz, type);
     if (cell) {
       this.placeTimer = this.upgrades.placeCooldown();
       this.audio.play('place');
@@ -381,21 +374,23 @@ class Game {
     return cell;
   }
 
-  // Staged entry points: the same rules, without a click or a cooldown.
+  // Staging entry points: the same rules, without a click or a cooldown.
   mineCell(x, y, z) {
     const result = this.world.mine(x, y, z);
-    if (!result || result.blocked) return result;
-    const body = result.warden ? this.wardens.bodies.find((b) => b.id === result.warden) : null;
-    if (body) this.wardens.damageShell(body, x, y, z);
-    if (result.tether) {
-      const holder = this.wardens.bodies.find((b) => b.id === result.tether);
-      if (holder) {
-        this.wardens.cutTether(holder, x + ',' + y + ',' + z);
-        for (let i = 0; i < this.upgrades.hookLinks(); i++) this.wardens.cutExtraTether(holder);
+    if (!result) return null;
+    if (!result.blocked) {
+      const body = result.warden ? this.wardens.bodies.find((b) => b.id === result.warden) : null;
+      if (body) this.wardens.damageShell(body, x, y, z);
+      if (result.tether) {
+        const tbody = this.wardens.bodies.find((b) => b.id === result.tether);
+        if (tbody) {
+          this.wardens.cutTether(tbody, x + ',' + y + ',' + z);
+          for (let i = 0; i < this.upgrades.hookLinks(); i++) this.wardens.cutExtraTether(tbody);
+        }
       }
+      this.renderer.burst(x + 0.5, y + 0.5, z + 0.5, BLOCKS[result.type] ? BLOCKS[result.type].color : 0xffffff, 6, 2.4);
+      this.pump();
     }
-    this.renderer.burst(x + 0.5, y + 0.5, z + 0.5, BLOCKS[result.type] ? BLOCKS[result.type].color : 0xffffff, 6, 2.4);
-    this.pump();
     return result;
   }
 
@@ -422,56 +417,64 @@ class Game {
     const events = this.world.events.splice(0, this.world.events.length);
     for (const evt of events) {
       switch (evt.type) {
-        case 'core-mined':
+        case 'core-mined': {
           this.audio.play('core');
           this.hud.toast('CORE TAKEN — carry it to the beacon');
           if (this.upgrades.has('DOUBLE') && this.world.coresMined % 4 === 0) {
             this.world.addCarriedCore(evt.island, 'double');
-            this.hud.toast('DOUBLE CORE — a twin came out with it');
-          }
-          break;
-        case 'socket': {
-          const award = this.score.core();
-          this.audio.play('socket');
-          this.hud.toast('SOCKET ' + this.world.socketed + '/10  +' + formatScore(award.amount) +
-            (award.bonus ? '  CHAIN x' + award.chain : ''));
-          if (this.world.socketed % 3 === 0) {
-            this.draftQueue.push('CORE ' + this.world.socketed + ' OF 10 — DRAFT AN UPGRADE');
+            this.hud.toast('DOUBLE CORE — one more in the pack');
           }
           break;
         }
-        case 'island-cleared':
+        case 'socket': {
+          const award = this.score.core();
+          this.audio.play('socket');
+          this.hud.toast('SOCKET ' + this.world.socketed + '/10  +' + formatScore(award.amount) + (award.bonus ? '  CHAIN x' + award.chain : ''));
+          if (this.world.socketed % 3 === 0) {
+            this.draftQueue.push('CORE SURGE — ' + this.world.socketed + ' OF 10 — DRAFT AN UPGRADE');
+          }
+          break;
+        }
+        case 'island-cleared': {
           this.score.island();
           this.audio.play('feat');
           this.hud.toast(evt.name + ' CLEARED  +1,500');
           this.draftQueue.push(evt.name + ' CLEARED — DRAFT AN UPGRADE');
           break;
-        case 'warden-down':
+        }
+        case 'warden-down': {
           this.score.warden();
           this.audio.play('warden-down');
           this.renderer.wardenBurst(evt.x, evt.y, evt.z);
           this.hud.toast('+2000  WARDEN DOWN — ' + (evt.name || ''));
           this.draftQueue.push('WARDEN DOWN — DRAFT AN UPGRADE');
           break;
-        case 'tether-cut':
+        }
+        case 'tether-cut': {
           this.audio.play('tether');
           this.hud.toast('TETHER CUT — FLIP IT');
           break;
-        case 'warden-hit':
+        }
+        case 'warden-hit': {
           this.audio.play('warden-hit');
           break;
-        case 'land':
+        }
+        case 'land': {
           this.renderer.burst(evt.x + 0.5, evt.y + 0.2, evt.z + 0.5, 0xd8c9a8, 4, 1.6);
           break;
-        case 'core-lost':
+        }
+        case 'core-lost': {
           this.hud.toast('CORE LOST THE SKY — it drifts back');
           break;
-        case 'win':
+        }
+        case 'win': {
           this.finishWin();
           break;
-        case 'mine':
+        }
+        case 'mine': {
           this.audio.play('mine');
           break;
+        }
         default:
           break;
       }
@@ -511,13 +514,13 @@ class Game {
   }
 
   applyUpgrade(card, reason = '') {
-    const applied = this.upgrades.apply(card.id);
-    if (!applied) return;
+    const res = this.upgrades.apply(card.id);
+    if (!res) return;
     if (card.id === 'SOCKET') this.world.openExtraSocket();
     if (this.stageMode) {
-      this.hud.toast('UPGRADE — ' + card.name + ' Lv' + applied.level);
+      this.hud.toast('UPGRADE — ' + card.name + ' Lv' + res.level);
     } else {
-      this.hud.toast('DRAFTED — ' + card.name + ' Lv' + applied.level);
+      this.hud.toast('DRAFTED — ' + card.name + ' Lv' + res.level);
       this.audio.play('feat');
     }
     void reason;
@@ -534,6 +537,7 @@ class Game {
   }
 
   featState() {
+    const noDeathClears = this.world.islands.filter((i) => i.cleared && i.noDeath).length;
     return {
       coresMined: this.world.coresMined,
       mined: this.world.mined,
@@ -542,7 +546,7 @@ class Game {
       bestChain: this.score.bestChain,
       wardensDown: this.world.wardensDown,
       islandsCleared: this.world.islandsCleared,
-      noDeathClears: this.world.islands.filter((i) => i.cleared && i.noDeath).length,
+      noDeathClears,
       score: this.score.number,
       upgrades: this.upgrades.count,
       wins: this.wins,
@@ -559,68 +563,51 @@ class Game {
     }
   }
 
-  // ------------------------------------------------------------------ win and loss
+  // ------------------------------------------------------------------ win / lose
 
   finishWin() {
     if (this.ended) return;
     this.ended = true;
     this.running = false;
     this.mode = 'end';
-    this.endIsland = this.world.islandAt(this.player.pos.x, this.player.pos.y, this.player.pos.z);
     const bonus = this.score.finalBonus(this.clock);
     if (bonus > 0) this.score.add(bonus, 'time bonus');
     this.wins += 1;
     this.checkFeats();
     const best = saveBest(this.trial, this.score.number);
     this.hud.update(this.hudState());
-    this.hud.showCard('win', {
-      eyebrow: 'THE BEACON FIRED',
-      title: 'SKY LIT',
-      stats: 'SCORE ' + formatScore(this.score.number) + ' · CORES ' + this.world.socketed + '/10 · ISLANDS ' +
-        this.world.islandsCleared + '/6 · FEATS ' + this.feats.count + '/18 · TIME ' + formatTime(this.clock),
-      best: best.isNew ? 'NEW BEST — ' + formatScore(best.best) : 'BEST ' + formatScore(best.best),
-      foot: 'R to play again',
-    });
+    this.hud.showCard(
+      'win',
+      'SKY LIT',
+      this.world.socketed + '/10 CORES · ' + this.world.islandsCleared + '/6 ISLANDS · SCORE ' + formatScore(this.score.number) +
+        ' · TIME ' + formatTime(this.clock) + ' · FEATS ' + this.feats.count + '/18 · UPGRADES ' + this.upgrades.count + '/16',
+      best.isNew ? 'NEW BEST — ' + formatScore(best.best) : 'BEST ' + formatScore(best.best),
+      'R to play again',
+      'THE BEACON FIRED',
+    );
     this.audio.play('win');
+    if (this.upgrades.stormTimer > 0) this.upgrades.stormTimer = 0;
   }
 
-  /**
-   * The losing card. The reason and the numbers are the run's, not a template: what was in your hands, what you mined,
-   * where the clock stood. This is the frame the fourth panel is built on.
-   */
-  finishLose() {
+  finishLose(reason) {
     if (this.ended) return;
-    const carried = this.world.carried.length;
-    const knocked = this.player.knockFrom > 0 && this.player.knockTimer > 0;
-    this.loseReason = carried > 0
-      ? 'you fell out of the sky with a core in your hands'
-      : knocked
-        ? 'a warden knocked you off the rim'
-        : 'you stepped off the rim and the void took the run';
-
-    const nearest = this.world.islands.reduce((best, isle) => {
-      const d = Math.hypot(this.player.pos.x - isle.center.x, this.player.pos.z - isle.center.z);
-      return d < best.d ? { isle, d } : best;
-    }, { isle: this.world.islands[0], d: Infinity }).isle;
-    this.endIsland = nearest;
-
+    this.deathInfo = 'clock ' + this.clock.toFixed(1) + ' pos ' + this.player.pos.x.toFixed(1) + ',' + this.player.pos.y.toFixed(1) + ',' + this.player.pos.z.toFixed(1);
     this.ended = true;
     this.running = false;
     this.mode = 'end';
-    this.world.markDeath(this.player.pos.x, this.player.pos.y, this.player.pos.z);
+    this.world.markDeath();
     this.score.death();
     const best = saveBest(this.trial, this.score.number);
     this.hud.update(this.hudState());
-    this.hud.showCard('lose', {
-      eyebrow: this.trial + ' · ' + nearest.name,
-      title: 'RUN OVER',
-      reason: this.loseReason,
-      stats: 'SCORE ' + formatScore(this.score.number) + ' · CORES ' + this.world.socketed + '/10 · MINED ' +
-        this.world.mined + ' · PLACED ' + this.world.placed + ' · FEATS ' + this.feats.count + '/18 · TIME ' +
-        formatTime(this.clock),
-      best: best.isNew ? 'NEW BEST — ' + formatScore(best.best) : 'BEST ' + formatScore(best.best),
-      foot: 'R to retry',
-    });
+    this.hud.showCard(
+      'lose',
+      reason,
+      'CORES ' + this.world.socketed + '/10 · ISLAND ' + this.world.islandsCleared + '/6 · SCORE ' +
+        formatScore(this.score.number) + ' · TIME ' + formatTime(this.clock),
+      best.isNew ? 'NEW BEST — ' + formatScore(best.best) : 'BEST ' + formatScore(best.best),
+      'R to retry',
+      'RUN OVER',
+    );
     this.hud.setCaption('', '');
     this.audio.play('lose');
   }
@@ -636,27 +623,25 @@ class Game {
       this.audio.play('feat');
       return;
     }
-    this.finishLose();
+    this.finishLose('YOU FELL OUT OF THE SKY');
   }
 
-  // ------------------------------------------------------------------ snapshots
-
-  currentIsle() {
-    if (this.ended && this.endIsland) return this.endIsland;
-    return this.world.islandAt(this.player.pos.x, this.player.pos.y, this.player.pos.z);
-  }
+  // ------------------------------------------------------------------ state snapshots
 
   weatherKey() {
     if (this.upgrades.stormTimer > 0) return 'CLEAR';
     if (this.weatherOverride > 0) return 'CLEAR';
-    if (this.world.trial === 'ECLIPSE') return 'ECLIPSE';
-    // The front follows the island the run belongs to, so a death under the rim does not borrow another sky.
-    return this.currentIsle().def.weather;
+    return this.world.weatherKeyAt(this.player.pos.x, this.player.pos.y, this.player.pos.z);
+  }
+
+  currentIsle() {
+    return this.world.islandAt(this.player.pos.x, this.player.pos.y, this.player.pos.z);
   }
 
   hudState() {
     const isle = this.currentIsle();
-    const weather = WEATHERS[this.weatherKey()] || WEATHERS.CLEAR;
+    const key = this.weatherKey();
+    const weather = WEATHERS[key] || WEATHERS.CLEAR;
     const wind = Math.round(Math.hypot(weather.wind[0], weather.wind[1]) * 10);
     const cleared = new Set();
     for (const island of this.world.islands) if (island.cleared) cleared.add(island.id);
@@ -681,7 +666,7 @@ class Game {
       featsTotal: 18,
       wardensDown: this.world.wardensDown,
       wardensTotal: 5,
-      holdLabel: this.wardens.bodies.length ? this.wardens.status().label : 'NO WARDEN',
+      holdLabel: this.wardens.status().label,
       upgrades: this.upgrades.count,
       won: this.world.won,
     };
@@ -707,28 +692,11 @@ class Game {
     if (!this.upgrades.wantsMagnet() || this.ended) return;
     for (const core of this.world.cores) {
       if (core.taken || core.socketed) continue;
-      const d = Math.hypot(
-        core.x + 0.5 - this.player.pos.x,
-        core.y + 0.5 - this.player.pos.y,
-        core.z + 0.5 - this.player.pos.z,
-      );
+      const d = Math.hypot(core.x + 0.5 - this.player.pos.x, core.y + 0.5 - this.player.pos.y, core.z + 0.5 - this.player.pos.z);
       if (d < 2.2) {
         this.mineCell(core.x, core.y, core.z);
         break;
       }
-    }
-  }
-
-  collectShards() {
-    if (!this.upgrades.wantsShardPickup() || !this.wardens.shards.length) return;
-    for (let i = this.wardens.shards.length - 1; i >= 0; i--) {
-      const shard = this.wardens.shards[i];
-      if (Math.hypot(shard.x - this.player.pos.x, shard.y - this.player.pos.y, shard.z - this.player.pos.z) > 2.2) continue;
-      this.wardens.shards.splice(i, 1);
-      this.score.shard();
-      this.audio.play('shard');
-      this.hud.toast('SHARD +250');
-      this.renderer.burst(shard.x, shard.y, shard.z, 0xffd98a, 5, 2);
     }
   }
 
@@ -738,29 +706,37 @@ class Game {
     this.mineTimer = Math.max(0, this.mineTimer - dt);
     this.placeTimer = Math.max(0, this.placeTimer - dt);
     if (this.weatherOverride > 0) this.weatherOverride = Math.max(0, this.weatherOverride - dt);
-
     const isle = this.currentIsle();
-    this.clock += dt * this.upgrades.timeScale(Boolean(isle && !isle.cleared));
-    const window = this.upgrades.chainWindow(CONFIG.chainSeconds);
+    const scale = this.upgrades.timeScale(Boolean(isle && !isle.cleared));
+    this.clock += dt * scale;
+    const window = this.upgrades.chainWindow(CONFIG.chainWindow);
     if (this.score.chain > 0 && this.score.elapsed - this.score.lastSocket > window && this.upgrades.spendKeeper()) {
       this.score.keepChain();
       this.hud.toast('CHAIN KEEPER — the chain holds');
     }
     this.score.tick(dt, window);
     this.upgrades.tick(dt);
-
     this.world.update(dt);
     this.player.update(dt, this.world, this.input);
     this.player.updateArc(dt);
     this.wardens.update(dt, this.player);
-
-    if (this.upgrades.wantsShardPickup()) this.collectShards();
+    if (this.upgrades.wantsShardPickup() && this.wardens.shards.length) {
+      for (let i = this.wardens.shards.length - 1; i >= 0; i--) {
+        const s = this.wardens.shards[i];
+        if (Math.hypot(s.x - this.player.pos.x, s.y - this.player.pos.y, s.z - this.player.pos.z) < 2.2) {
+          this.wardens.shards.splice(i, 1);
+          this.score.shard();
+          this.audio.play('shard');
+          this.hud.toast('SHARD +250');
+          this.renderer.burst(s.x, s.y, s.z, 0xffd98a, 5, 2);
+        }
+      }
+    }
     if (this.input.mine) this.tryMine();
     if (this.input.place) this.tryPlace();
     this.magnet();
     this.pump();
     this.checkDeath();
-
     this.featTimer += dt;
     if (this.featTimer > 0.4) {
       this.featTimer = 0;
@@ -791,14 +767,13 @@ class Game {
     this.step(dt, false);
   }
 
-  /** Fixed 60 Hz simulation without a frame in between: what every staged capture is built on. */
   advance(seconds) {
-    const dt = 1 / 60;
-    let elapsed = 0;
+    const step = 1 / 60;
+    let t = 0;
     let guard = 0;
-    while (elapsed < seconds && !this.ended && guard < 40000) {
-      this.step(dt, true);
-      elapsed += dt;
+    while (t < seconds && !this.ended && guard < 40000) {
+      this.step(step, true);
+      t += step;
       guard += 1;
     }
   }
@@ -838,13 +813,16 @@ function boot() {
   window.__game = game;
 
   if (shot) {
-    const wanted = trial || 'DRIFT';
-    game.trial = wanted;
-    try {
+    game.trial = trial || 'DRIFT';
+    if (!trial) {
+      try {
+        stageShot(game, shot);
+      } catch (err) {
+        // Surface a staging failure to the harness instead of hiding it.
+        console.error('staging failed: ' + (err && err.stack ? err.stack : err));
+      }
+    } else {
       stageShot(game, shot);
-    } catch (err) {
-      // Surface a staging failure to the harness instead of hiding it.
-      console.error('staging failed: ' + (err && err.stack ? err.stack : err));
     }
     const publish = () => {
       if (!game.shotFacts) {
@@ -852,11 +830,9 @@ function boot() {
         const p = game.player.pos;
         game.shotFacts = {
           name: shot,
-          debug: 'pos ' + p.x.toFixed(1) + ',' + p.y.toFixed(1) + ',' + p.z.toFixed(1) +
-            ' isle ' + game.currentIsle().id + ' cleared ' + game.world.islandsCleared +
-            ' sockets ' + game.world.socketed + ' carried ' + game.world.carried.length +
-            ' ended ' + game.ended + ' deaths ' + game.world.deaths +
-            ' trail ' + game.player.trail.length,
+          debug: 'pos ' + p.x.toFixed(1) + ',' + p.y.toFixed(1) + ',' + p.z.toFixed(1) + ' isle ' + game.currentIsle().id +
+            ' cleared ' + game.world.islandsCleared + ' sockets ' + game.world.socketed + ' carried ' + game.world.carried.length +
+            ' ended ' + game.ended + ' wardens ' + game.wardens.bodies.map((b) => b.id + (b.down ? 'D' : b.falling ? 'F' : game.wardens.hasHold(b) ? 'H' : 'N')).join(''),
           hud: facts.hud,
           caption: facts.caption,
           card: facts.card,
@@ -883,8 +859,12 @@ function boot() {
   const loop = (now) => {
     const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
     last = now;
-    if (!game.frozen) game.update(dt);
-    game.render();
+    if (!game.frozen) {
+      game.update(dt);
+      game.render();
+    } else {
+      game.render();
+    }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);

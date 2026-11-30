@@ -1,6 +1,7 @@
-// Job: the whole soundtrack, synthesized with WebAudio on the spot. Pick strikes, block thuds, the rising whoosh of a
-// flip, the socket chime, a tether snap, a warden coming apart, the draft sting and the two end fanfares. There is no
-// file, no request and no music; the context is created only on a real gesture, so staged frames stay silent.
+// Job: every sound in the game, synthesized on the spot with WebAudio — no file, no request, no music. Pick strikes,
+// block thuds, the rising whoosh of a flip, a socket chime, tether snaps, the boom of a warden coming apart, the
+// draft sting and the two end fanfares. The context is only created on a real player gesture, and stays silent in
+// staged screenshots.
 
 export class Audio {
   constructor() {
@@ -10,7 +11,7 @@ export class Audio {
     this.noiseBuffer = null;
   }
 
-  /** Only a person's gesture may create the context; a staged screenshot never triggers it. */
+  /** Only a real player gesture may create the context; staged frames stay silent and warning-free. */
   unlock() {
     this.ensure();
   }
@@ -25,12 +26,12 @@ export class Audio {
     try {
       this.ctx = new Ctor();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.enabled ? 0.3 : 0;
+      this.master.gain.value = 0.3;
       this.master.connect(this.ctx.destination);
-      const frames = Math.floor(this.ctx.sampleRate * 0.5);
-      const buffer = this.ctx.createBuffer(1, frames, this.ctx.sampleRate);
+      const len = Math.floor(this.ctx.sampleRate * 0.5);
+      const buffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const data = buffer.getChannelData(0);
-      for (let i = 0; i < frames; i++) data[i] = Math.random() * 2 - 1;
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
       this.noiseBuffer = buffer;
     } catch {
       this.ctx = null;
@@ -48,44 +49,44 @@ export class Audio {
     return this.enabled;
   }
 
-  tone(freq, duration, opts = {}) {
+  tone(freq, dur, opts = {}) {
     const ctx = this.ctx;
     if (!ctx || !this.enabled) return;
-    const at = ctx.currentTime + (opts.delay || 0);
+    const t = ctx.currentTime + (opts.delay || 0);
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = opts.type || 'sine';
-    osc.frequency.setValueAtTime(freq, at);
-    if (opts.to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, opts.to), at + duration);
-    gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.001, opts.gain ?? 0.18), at + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+    osc.frequency.setValueAtTime(freq, t);
+    if (opts.to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, opts.to), t + dur);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.001, opts.gain ?? 0.18), t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     osc.connect(gain);
     gain.connect(this.master);
-    osc.start(at);
-    osc.stop(at + duration + 0.03);
+    osc.start(t);
+    osc.stop(t + dur + 0.03);
   }
 
-  noise(duration, opts = {}) {
+  noise(dur, opts = {}) {
     const ctx = this.ctx;
     if (!ctx || !this.enabled || !this.noiseBuffer) return;
-    const at = ctx.currentTime + (opts.delay || 0);
+    const t = ctx.currentTime + (opts.delay || 0);
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const filter = ctx.createBiquadFilter();
     filter.type = opts.type || 'bandpass';
-    filter.frequency.setValueAtTime(opts.freq || 800, at);
-    if (opts.to) filter.frequency.exponentialRampToValueAtTime(Math.max(40, opts.to), at + duration);
+    filter.frequency.setValueAtTime(opts.freq || 800, t);
+    if (opts.to) filter.frequency.exponentialRampToValueAtTime(Math.max(40, opts.to), t + dur);
     filter.Q.value = opts.q || 1.2;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.001, opts.gain ?? 0.2), at + 0.01);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.001, opts.gain ?? 0.2), t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.master);
-    src.start(at);
-    src.stop(at + duration + 0.02);
+    src.start(t);
+    src.stop(t + dur + 0.02);
   }
 
   play(name) {
