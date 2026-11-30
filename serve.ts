@@ -1,7 +1,7 @@
-// serve.ts — a small static server for local play (Node 22, standard library only): `node serve.ts --port 8080`.
-// It serves game/ from this repository with the MIME types a browser game needs, refuses every path that climbs
-// out of that folder, and sets no-cache so a reload always shows the latest edit. Development only: it binds
-// 127.0.0.1 and talks to nothing on the network.
+// Job: a small static server for local play, Node's standard library only. It serves game/ with the MIME types a
+// browser game needs, refuses any path that climbs out of that folder, and sends no-cache so an edit is visible on
+// reload. Port comes from --port or $PORT. Development only: it binds 127.0.0.1 and talks to nothing.
+
 import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
 const argv = process.argv.slice(2);
-const portFlag = argv.indexOf('--port');
-const fromFlag = portFlag >= 0 ? Number(argv[portFlag + 1]) : NaN;
+const portAt = argv.indexOf('--port');
+const fromFlag = portAt >= 0 ? Number(argv[portAt + 1]) : NaN;
 const fromEnv = Number(process.env.PORT);
 const port = Number.isInteger(fromFlag) && fromFlag > 0 && fromFlag < 65536
   ? fromFlag
@@ -18,7 +18,7 @@ const port = Number.isInteger(fromFlag) && fromFlag > 0 && fromFlag < 65536
     ? fromEnv
     : 8080;
 
-const TYPES = {
+const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',

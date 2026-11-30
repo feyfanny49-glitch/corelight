@@ -1,18 +1,7 @@
-// ────────────────────────────────────────────────────────────────────────────────────────────────
-//  CORELIGHT · v6 · five storm islands, eight cores, three wardens, and gravity you can turn over
-// ────────────────────────────────────────────────────────────────────────────────────────────────
-//
-// Mine eight cores from under five floating islands and click them into the beacon's eight sockets; the
-// eighth fires a beam out of the sky. F flips the pull, and everything a brace is not part of lets go the new
-// way — that is how you reach an island's underside, how you lose a tower you built loose, and the only way
-// to drop a warden: cut its brace tether, then flip.
-//
-// WASD move · SPACE jump · F flip · LMB mine · RMB place or socket · 1-9/scroll pick a block · Q page 2 ·
-// R restart · ESC pause · M sound. Four trials (CALM/DRIFT/GALE/VOIDLESS), fifteen feats, live score.
-//
-// This file is the hand-in:
-//   1. copy game/ and screenshots/ into $MAKEFUN_OUTPUT_DIR and write dossier.json beside them;
-//   2. --self-check proves that output is complete and inside the scorer's caps.
+// Job: the hand-in. It copies game/ and screenshots/ into the output directory, asks make.fun's vendored dossier
+// builder for makefun/dossier/v1 beside them, and under --self-check proves the output is complete: four whole
+// 1280x800 JPEG renders under 256 KiB, a copied game folder byte-identical to this checkout, and a dossier whose text
+// fits the scorer's cap. No network, no package install.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 //   node main.ts --self-check
@@ -27,11 +16,10 @@ import { buildDossier, DossierError } from './vendor/makefun-game.ts';
 const here = fileURLToPath(new URL('.', import.meta.url));
 const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-/** The gate's limits: what a hand-in may weigh. */
 const SHOT_BYTES = 262144;
 const SHOT_WIDTH = 1280;
 const SHOT_HEIGHT = 800;
-const SHOT_NAMES = ['1-cover.jpg', '2-twist.jpg', '3-win.jpg', '4-lost.jpg'];
+const SHOT_NAMES = ['1-cover.jpg', '2-warden.jpg', '3-systems.jpg', '4-win.jpg'];
 const CAPS = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: SHOT_BYTES },
@@ -42,7 +30,7 @@ const CAPS = {
 
 type Frame = { width: number; height: number; kind: 'jpeg' | 'png' };
 
-/** Read a PNG's IHDR or the first JPEG SOF marker without any image library. */
+/** Read a PNG's IHDR or a JPEG's first start-of-frame marker, without an image library. */
 function frameOf(bytes: Buffer): Frame | null {
   if (bytes.length >= 24 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
     const width = bytes.readUInt32BE(16);
@@ -81,11 +69,10 @@ function frameOf(bytes: Buffer): Frame | null {
   return null;
 }
 
-const hasEndMarker = (bytes: Buffer) => bytes.length > 4
-  && bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9;
+const hasEndMarker = (bytes: Buffer): boolean =>
+  bytes.length > 4 && bytes[bytes.length - 2] === 0xff && bytes[bytes.length - 1] === 0xd9;
 
-/** Every file under a directory, with its repo-relative path and size. */
-function walk(dir: string, base = dir, found: Array<{ rel: string; size: number }> = []) {
+function walk(dir: string, base = dir, found: Array<{ rel: string; size: number }> = []): Array<{ rel: string; size: number }> {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) walk(full, base, found);
@@ -94,7 +81,6 @@ function walk(dir: string, base = dir, found: Array<{ rel: string; size: number 
   return found;
 }
 
-/** The local gate: dossier present with four images, four whole 1280x800 JPEGs under the cap, game/ copied whole. */
 function selfCheck(): boolean {
   const root = process.env.MAKEFUN_OUTPUT_DIR ?? join(here, 'out');
   const notes: string[] = [];
@@ -182,7 +168,6 @@ if (process.argv.slice(2).includes('--self-check')) {
   process.exit(selfCheck() ? 0 : 1);
 }
 
-// The hand-in itself: a clean copy of the game and the staged frames, then the dossier that describes them.
 rmSync(join(outputDir, 'game'), { recursive: true, force: true });
 rmSync(join(outputDir, 'screenshots'), { recursive: true, force: true });
 mkdirSync(outputDir, { recursive: true });

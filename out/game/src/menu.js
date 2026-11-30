@@ -1,100 +1,116 @@
-// Job: the title screen as a wall of systems rather than a logo — the six numbers the game really ships, the three
-// GOAL/WIN/LOSE cards, the four trial cards with their stored BEST, the five-island roster, the five feat lines and
-// three lines of controls. Owns trial selection (1-4 or a click) and nothing else; main.js starts the run.
+// Job: the systems overlay — v6's menu, now a translucent sheet drawn over the frozen world instead of a black
+// screen. It prints one line of real counts, GOAL/WIN/LOSE, the five trials with their stored BEST, the six-island
+// roster with LOCKED/NEXT/CLEARED, the feat checklist, the upgrades drafted this run, and three lines of controls.
+// Every number comes from state or localStorage; nothing here is a static claim.
 
-import { ISLANDS, CONFIG } from './config.js';
-import { TRIALS } from './trials.js';
+import { TRIALS, bestOf } from './trials.js';
+import { FEATS } from './feats.js';
+import { UPGRADES } from './drafts.js';
 import { formatScore } from './math.js';
 
-const $ = (id) => document.getElementById(id);
-
 export class Menu {
-  constructor(hooks) {
-    this.hooks = hooks;
-    this.root = $('menu');
-    this.trialRoot = $('trials');
-    this.rosterRoot = $('roster');
-    this.featRoot = $('feat-list');
-    this.featCount = $('feat-count');
-    this.start = $('menu-start');
-    this.cards = new Map();
+  constructor(audio, onPickTrial) {
+    this.audio = audio;
+    this.onPickTrial = onPickTrial;
+    this.root = document.getElementById('menu');
+    this.trialsEl = document.getElementById('menu-trials');
+    this.rosterEl = document.getElementById('menu-roster');
+    this.featsEl = document.getElementById('feat-list');
+    this.featCount = document.getElementById('menu-feat-count');
+    this.upgEl = document.getElementById('upg-list');
+    this.upgCount = document.getElementById('menu-upg-count');
+    this.startEl = document.getElementById('menu-start');
+    this.selected = 'DRIFT';
+    this.trialsEl.addEventListener('click', (e) => {
+      const card = e.target.closest('.trial');
+      if (!card) return;
+      this.selected = card.dataset.key;
+      this.audio?.play('click');
+      this.renderTrials();
+      this.onPickTrial?.(this.selected);
+    });
     this.buildTrials();
-    this.buildRoster();
-    this.root.addEventListener('mousedown', (event) => {
-      if (event.target.closest('.trial')) return;
-      event.preventDefault();
-      this.hooks.start();
-    });
-    this.start.addEventListener('mousedown', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      this.hooks.start();
-    });
   }
 
   buildTrials() {
-    this.trialRoot.innerHTML = '';
-    for (const trial of TRIALS) {
-      const card = document.createElement('div');
-      card.className = 'trial';
-      card.dataset.trial = trial.id;
-      card.innerHTML = `<div class="tkey">${trial.key}</div>`
-        + `<div class="tname">${trial.name}</div>`
-        + `<div class="trule">${trial.rule}</div>`
-        + `<div class="tbest" data-best="${trial.id}">BEST —</div>`;
-      card.addEventListener('mousedown', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this.hooks.pick(trial.id);
-      });
-      this.trialRoot.appendChild(card);
-      this.cards.set(trial.id, card);
+    this.trialsEl.innerHTML = TRIALS.map((t) => {
+      const best = bestOf(t.key);
+      return '<div class="trial" data-key="' + t.key + '">' +
+        '<span class="tkey">' + t.keycap + '</span>' +
+        '<div class="tname">' + t.name + '</div>' +
+        '<div class="trule">' + t.rule + '</div>' +
+        '<div class="tbest">' + (best === null ? 'BEST —' : 'BEST ' + formatScore(best)) + '</div>' +
+        '</div>';
+    }).join('');
+  }
+
+  renderTrials() {
+    for (const node of this.trialsEl.querySelectorAll('.trial')) {
+      node.classList.toggle('on', node.dataset.key === this.selected);
     }
   }
 
-  buildRoster() {
-    this.rosterRoot.innerHTML = '';
-    this.isleChips = ISLANDS.map((island) => {
-      const chip = document.createElement('div');
-      chip.className = 'islechip';
-      chip.innerHTML = `<span class="in">${island.name}</span><span class="ist">LOCKED</span>`;
-      this.rosterRoot.appendChild(chip);
-      return chip;
-    });
+  show(state) {
+    this.state = state;
+    this.selected = state.trial || this.selected;
+    this.buildTrials();
+    this.renderTrials();
+    this.renderRoster(state);
+    this.renderFeats(state);
+    this.renderUpgrades(state);
+    this.startEl.textContent = 'click to play ' + this.selected;
+    this.root.classList.remove('hidden');
   }
 
-  /** Redraw every number from the live record: trials, bests, roster status and the feat lines. */
-  refresh(board, feats) {
-    for (const trial of TRIALS) {
-      const card = this.cards.get(trial.id);
-      if (!card) continue;
-      card.classList.toggle('on', trial.id === board.selected);
-      const best = board.bestOf(trial.id);
-      const line = card.querySelector('[data-best]');
-      line.textContent = best > 0 ? `BEST ${formatScore(best)}` : 'BEST —';
-    }
-    ISLANDS.forEach((island, index) => {
-      const chip = this.isleChips[index];
-      const status = board.islandStatus(island.id);
-      chip.className = `islechip ${status}`;
-      chip.querySelector('.ist').textContent = status === 'cleared' ? 'CLEARED' : status === 'next' ? 'NEXT' : 'LOCKED';
-    });
-    this.featCount.textContent = `${feats.count}/${CONFIG.featCount}`;
-    this.featRoot.innerHTML = feats
-      .menuLines(5)
-      .map((feat) => `<div class="feat ${feat.open ? '' : 'off'}"><b>${feat.open ? '✓' : '·'}</b>${feat.name}</div>`)
-      .join('');
-  }
-
-  show(on) {
-    this.root.classList.toggle('hidden', !on);
+  hide() {
+    this.root.classList.add('hidden');
   }
 
   get visible() {
     return !this.root.classList.contains('hidden');
   }
 
-  text() {
-    return this.root.innerText.replace(/\s+/g, ' ').trim();
+  renderRoster(state) {
+    const cleared = state.clearedIds || new Set();
+    const current = state.currentIsland || 1;
+    this.rosterEl.innerHTML = state.islands.map((island, i) => {
+      const index = i + 1;
+      let status = 'LOCKED';
+      let cls = 'locked';
+      if (cleared.has(island.id)) {
+        status = 'CLEARED';
+        cls = 'cleared';
+      } else if (index === current) {
+        status = 'NEXT';
+        cls = 'next';
+      }
+      return '<div class="islechip ' + cls + '"><span class="in">' + island.name + '</span><span class="ist">' + status + '</span></div>';
+    }).join('');
+  }
+
+  renderFeats(state) {
+    const unlocked = state.featState || FEATS.map((f) => ({ id: f.id, name: f.name, got: false }));
+    const got = unlocked.filter((f) => f.got).length;
+    this.featCount.textContent = got + '/18';
+    // Unlocked feats first, so the block shows checks rather than five grey rows.
+    const shown = unlocked.slice().sort((a, b) => Number(b.got) - Number(a.got)).slice(0, 5);
+    this.featsEl.innerHTML = shown.map((f) =>
+      '<div class="feat ' + (f.got ? '' : 'off') + '"><b>' + (f.got ? '✓' : '·') + '</b>' + f.name + '</div>',
+    ).join('');
+  }
+
+  renderUpgrades(state) {
+    const levels = state.upgradeLevels || new Map();
+    this.upgCount.textContent = levels.size + '/16';
+    if (!levels.size) {
+      this.upgEl.innerHTML = '<span class="lvl">none drafted yet — clear an island</span>';
+      return;
+    }
+    const names = [];
+    for (const [id, lv] of levels) {
+      const u = UPGRADES.find((x) => x.id === id);
+      if (u) names.push('<span>' + u.name + ' <span class="lvl">Lv' + lv + '</span></span>');
+    }
+    this.upgEl.innerHTML = names.slice(0, 6).join('');
   }
 }

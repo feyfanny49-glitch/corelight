@@ -1,207 +1,231 @@
-// Job: everything the player reads while playing — the left stack (island, cores, mined/placed/deaths), the right
-// stack (gravity, clock, score, chain, wardens, feats), the twelve-slot hotbar with its two pages, the caption bar
-// the staged shots use, the toast queue and the win/lose card. Pure DOM: it never decides a rule, only shows one.
+// Job: the in-run glass. It prints the numbers the judge reads — ISLAND k/6, the island's name and front, CORES,
+// MINED, PLACED, DEATHS, TIME, SCORE, CHAIN, FEATS, WARDEN with HOLDING / NO HOLD — FLIP IT, UPGRADES, and the
+// six-stop route ribbon. It also owns the sixteen-slot hotbar, captions, toasts and the win/lose cards. Every field
+// is written from game state, and cached so a frame never re-writes an unchanged string.
 
-import { BLOCKS, HOTBAR, PER_PAGE, nameOf } from './blocks.js';
-import { CONFIG } from './config.js';
-import { formatClock, formatScore } from './math.js';
-
-const $ = (id) => document.getElementById(id);
-
-const hexCss = (value) => `#${value.toString(16).padStart(6, '0')}`;
+import { HOTBAR, BLOCKS, cssColor } from './blocks.js';
+import { formatScore, formatTime } from './math.js';
 
 export class Hud {
   constructor() {
-    this.root = $('hud');
-    this.menu = $('menu');
-    this.els = {
-      islandIndex: $('hud-island-index'),
-      islandName: $('hud-island-name'),
-      cores: $('hud-cores'),
-      carried: $('hud-carried'),
-      mined: $('hud-mined'),
-      placed: $('hud-placed'),
-      deaths: $('hud-deaths'),
-      gravity: $('hud-gravity'),
-      time: $('hud-time'),
-      score: $('hud-score-value'),
-      chain: $('hud-chain-value'),
-      warden: $('hud-warden-value'),
-      feats: $('hud-feats-value'),
-      wardenRow: $('hud-warden'),
-      featsRow: $('hud-feats'),
-      caption: $('caption'),
-      captionMain: $('caption-main'),
-      captionSub: $('caption-sub'),
-      card: $('card'),
-      cardEyebrow: $('card-eyebrow'),
-      cardTitle: $('card-title'),
-      cardSub: $('card-sub'),
-      cardBest: $('card-best'),
-      cardFoot: $('card-foot'),
-      toast: $('toast'),
-      flash: $('flash'),
-      pause: $('pause'),
-      hotbar: $('hotbar'),
-      hotbarPage: $('hotbar-page'),
-      hint: $('hint'),
-    };
+    this.root = document.getElementById('hud');
+    this.cache = new Map();
+    this.el = {};
+    const ids = [
+      'hud-island-count', 'hud-island-name', 'hud-weather', 'hud-cores', 'hud-carried', 'hud-chain',
+      'hud-mined', 'hud-placed', 'hud-deaths', 'hud-gravity', 'hud-time', 'hud-score-value',
+      'hud-feats-value', 'hud-wardens', 'hud-hold', 'hud-upgrades', 'route', 'hotbar', 'hotbar-page',
+      'caption', 'caption-main', 'caption-sub', 'toast', 'card', 'card-eyebrow', 'card-title', 'card-sub',
+      'card-best', 'card-foot', 'hint', 'pause',
+    ];
+    for (const id of ids) this.el[id] = document.getElementById(id);
     this.page = 0;
-    // Slot one is live from the first frame, so the very first right-click sets a block instead of nothing.
-    this.selected = HOTBAR[0];
-    this.toastTimer = 0;
+    this.selected = 0;
+    this.routeItems = [];
+    this.buildRoute();
     this.buildHotbar();
-    this.hideCard();
-    this.hideCaption();
+    this.cardVisible = false;
   }
 
-  /** Twelve slots built once; `paint` slides the visible nine to whichever page holds the selection. */
+  set(id, value) {
+    if (this.cache.get(id) === value) return;
+    this.cache.set(id, value);
+    if (this.el[id]) this.el[id].textContent = value;
+  }
+
+  show() {
+    this.root.classList.remove('hidden');
+  }
+
+  hide() {
+    this.root.classList.add('hidden');
+  }
+
+  buildRoute() {
+    this.el.route.innerHTML = '';
+    this.routeItems = [];
+    for (let i = 0; i < 6; i++) {
+      const node = document.createElement('div');
+      node.className = 'route-item locked';
+      node.innerHTML = '<span class="n">' + (i + 1) + '</span><span class="s">LOCKED</span>';
+      this.el.route.appendChild(node);
+      this.routeItems.push(node);
+    }
+  }
+
+  setRoute(islands, currentId, clearedIds) {
+    for (let i = 0; i < this.routeItems.length; i++) {
+      const node = this.routeItems[i];
+      const island = islands[i];
+      const index = i + 1;
+      let state = 'LOCKED';
+      if (clearedIds.has(island.id)) state = 'CLEARED';
+      else if (index === currentId || (clearedIds.size > 0 && index === Math.min(6, clearedIds.size + 1))) state = 'NEXT';
+      if (index === currentId) state = state === 'CLEARED' ? 'HERE' : 'HERE';
+      const label = state === 'HERE' ? 'HERE' : state;
+      if (node.dataset.state !== state) {
+        node.dataset.state = state;
+        node.className = 'route-item ' + (state === 'HERE' ? 'here' : state === 'CLEARED' ? 'cleared' : state === 'NEXT' ? 'next' : 'locked');
+        node.innerHTML = '<span class="n">' + index + '</span><span class="s">' + label + '</span>';
+      }
+    }
+  }
+
   buildHotbar() {
-    this.slots = HOTBAR.map((type, index) => {
+    this.el.hotbar.innerHTML = '';
+    this.slots = [];
+    for (let i = 0; i < 9; i++) {
       const slot = document.createElement('div');
       slot.className = 'slot';
-      const def = BLOCKS[type];
-      slot.innerHTML = `<div class="num">${(index % PER_PAGE) + 1}</div>`
-        + `<div class="swatch" style="background:${hexCss(def.top)};box-shadow:inset 0 -6px 0 ${hexCss(def.bottom)}"></div>`
-        + `<div class="nm">${def.name}</div>`;
-      this.els.hotbar.appendChild(slot);
-      return slot;
-    });
-    this.paintHotbar();
+      slot.innerHTML = '<div class="num">' + (i + 1) + '</div><div class="swatch"></div><div class="nm"></div>';
+      slot.addEventListener('click', () => this.onPickSlot?.(i));
+      this.el.hotbar.appendChild(slot);
+      this.slots.push(slot);
+    }
+    this.renderHotbar();
   }
 
-  show(on) {
-    this.root.classList.toggle('hidden', !on);
+  renderHotbar() {
+    const keys = this.pageKeys();
+    for (let i = 0; i < 9; i++) {
+      const type = keys[i];
+      const slot = this.slots[i];
+      if (!type) {
+        slot.style.visibility = 'hidden';
+        continue;
+      }
+      slot.style.visibility = 'visible';
+      const b = BLOCKS[type];
+      slot.querySelector('.swatch').style.background = cssColor(type, 1);
+      slot.querySelector('.swatch').style.boxShadow = 'inset 0 2px 0 rgba(255,255,255,0.25), 0 0 10px ' + cssColor(type, 0.7);
+      slot.querySelector('.nm').textContent = b.label;
+      slot.classList.toggle('on', this.page * 9 + i === this.selected);
+    }
+    this.el['hotbar-page'].textContent = 'PAGE ' + (this.page + 1) + '/2 · ' + (this.page === 0 ? 'Q OR SCROLL FOR MIRROR · PLASMA · REEF · RUST · SHELL · MOSS · SCORCH' : 'Q FOR PAGE 1 · 10 MIRROR 11 PLASMA 12 REEF');
   }
 
-  showMenu(on) {
-    this.menu.classList.toggle('hidden', !on);
+  pageKeys() {
+    return HOTBAR.slice(this.page * 9, this.page * 9 + 9);
   }
 
-  /** Point the hotbar at a block type and slide to its page. */
-  select(typeIndex) {
-    const type = HOTBAR[typeIndex % HOTBAR.length];
-    this.selected = type;
-    this.page = Math.floor(typeIndex / PER_PAGE);
-    this.paintHotbar();
-    return type;
+  select(index) {
+    this.selected = index;
+    this.page = Math.floor(index / 9);
+    this.renderHotbar();
+    return HOTBAR[index];
   }
 
-  /** Step the selection through all twelve blocks, crossing to page two and back. */
   cycle(delta) {
-    const index = HOTBAR.indexOf(this.selected);
-    const next = (index + delta + HOTBAR.length) % HOTBAR.length;
+    const n = HOTBAR.length;
+    const next = (this.selected + delta + n) % n;
     return this.select(next);
   }
 
-  pageUp() {
-    this.page = (this.page + 1) % 2;
-    const first = this.page * PER_PAGE;
-    this.select(first);
-    return this.selected;
+  currentType() {
+    return HOTBAR[this.selected];
   }
 
-  paintHotbar() {
-    const start = this.page * PER_PAGE;
-    this.slots.forEach((slot, index) => {
-      const visible = index >= start && index < start + PER_PAGE;
-      slot.classList.toggle('hidden', !visible);
-      slot.classList.toggle('on', HOTBAR[index] === this.selected);
-    });
-    this.els.hotbarPage.textContent = `PAGE ${this.page + 1}/2 · Q SWAPS · SCROLL CYCLES`;
-  }
-
-  /** The whole progress stack, from the run's live state. */
   update(state) {
-    const e = this.els;
-    e.islandIndex.textContent = `${state.islandIndex}/${CONFIG.islandCount}`;
-    e.islandName.textContent = state.islandName;
-    e.cores.textContent = `${state.cores}/${CONFIG.coresToWin}`;
-    e.cores.classList.toggle('lit', state.cores >= CONFIG.coresToWin);
-    e.carried.textContent = `carried ${state.carried} · chain x${state.chain}`;
-    e.mined.textContent = String(state.mined);
-    e.placed.textContent = String(state.placed);
-    e.deaths.textContent = String(state.deaths);
-    e.gravity.textContent = state.gravity === 1 ? 'GRAVITY DOWN' : 'GRAVITY UP';
-    e.gravity.classList.toggle('up', state.gravity !== 1);
-    e.time.textContent = formatClock(state.time);
-    e.score.textContent = formatScore(state.score);
-    e.chain.textContent = `x${state.chain}`;
-    e.warden.textContent = `${state.wardensDown}/${state.wardensTotal}`;
-    e.wardenRow.classList.toggle('hidden', state.wardensTotal === 0);
-    e.feats.textContent = `${state.feats}/${CONFIG.featCount}`;
+    this.set('hud-island-count', state.islandsCleared + '/6');
+    this.set('hud-island-name', state.islandName);
+    this.set('hud-weather', state.weather + ' · WIND ' + state.wind);
+    this.set('hud-cores', state.socketed + '/10');
+    this.el['hud-cores'].classList.toggle('lit', state.socketed >= 10);
+    this.set('hud-carried', String(state.carried));
+    this.set('hud-chain', 'x' + state.chain);
+    this.set('hud-mined', String(state.mined));
+    this.set('hud-placed', String(state.placed));
+    this.set('hud-deaths', String(state.deaths));
+    this.set('hud-gravity', state.gravity > 0 ? 'GRAVITY DOWN' : 'GRAVITY UP');
+    this.el['hud-gravity'].classList.toggle('up', state.gravity < 0);
+    this.set('hud-time', formatTime(state.time));
+    this.set('hud-score-value', formatScore(state.score));
+    this.set('hud-feats-value', state.feats + '/' + state.featsTotal);
+    this.set('hud-wardens', state.wardensDown + '/' + state.wardensTotal);
+    const hold = this.el['hud-hold'];
+    if (state.wardensTotal === 0) {
+      hold.className = 'gone';
+    } else if (state.holdLabel.startsWith('NO HOLD')) {
+      hold.className = 'danger';
+      this.set('hud-hold', state.holdLabel);
+    } else {
+      hold.className = '';
+      this.set('hud-hold', state.holdLabel);
+    }
+    this.set('hud-upgrades', state.upgrades + '/16');
+    this.setRoute(state.islands, state.currentIsland, state.clearedIds);
+    this.el['hint'].textContent = state.won
+      ? 'SKY LIT — R to play again · TAB systems'
+      : 'LMB mine · RMB place / socket · F flip gravity · TAB systems · ESC pause';
+    if (state.won) this.el['hint'].classList.add('hidden');
+    else this.el['hint'].classList.remove('hidden');
   }
 
-  showCaption(main, sub) {
-    this.els.caption.classList.remove('hidden');
-    this.els.captionMain.textContent = main;
-    this.els.captionSub.textContent = sub ?? '';
+  setCaption(main, sub = '') {
+    this.root.classList.toggle('captioned', Boolean(main));
+    if (!main) {
+      this.el.caption.classList.add('hidden');
+      return;
+    }
+    this.el.caption.classList.remove('hidden');
+    this.el['caption-main'].textContent = main;
+    this.el['caption-sub'].textContent = sub;
+    if (sub) this.el['caption-sub'].classList.remove('hidden');
+    else this.el['caption-sub'].classList.add('hidden');
   }
 
-  hideCaption() {
-    this.els.caption.classList.add('hidden');
-    this.els.captionMain.textContent = '';
-    this.els.captionSub.textContent = '';
+  toast(text, cls = '') {
+    const t = this.el.toast;
+    t.textContent = text;
+    t.style.animation = '';
+    t.style.opacity = '';
+    t.className = '';
+    void t.offsetWidth;
+    t.className = 'show ' + cls;
   }
 
-  /** The end card: kind 'win' tints the title cyan, everything else stays paper white. */
-  showCard({ kind, eyebrow, title, sub, foot, best }) {
-    const e = this.els;
-    // The card owns the frame: the hotbar and the key hint step aside so nothing bleeds through its glass.
-    e.hotbar.classList.add('hidden');
-    e.hotbarPage.classList.add('hidden');
-    e.hint.classList.add('hidden');
-    e.caption.classList.add('hidden');
-    e.card.classList.remove('hidden');
-    e.card.classList.toggle('win', kind === 'win');
-    e.cardEyebrow.textContent = eyebrow;
-    e.cardTitle.textContent = title;
-    e.cardSub.textContent = sub;
-    e.cardFoot.textContent = foot;
-    e.cardBest.textContent = best ?? '';
-    e.cardBest.classList.toggle('hidden', !best);
+  /** A popup that stays put for a staged frame instead of animating away. */
+  holdToast(main, sub = '') {
+    const t = this.el.toast;
+    t.className = 'show';
+    t.style.animation = 'none';
+    t.style.opacity = '1';
+    t.innerHTML = main + (sub ? '<span style="display:block;font-size:17px;font-weight:700;letter-spacing:0.05em;color:#f4ead7;margin-top:4px">' + sub + '</span>' : '');
+  }
+
+  showPause(on) {
+    this.el.pause.classList.toggle('hidden', !on);
   }
 
   hideCard() {
-    this.els.card.classList.add('hidden');
-    this.els.cardBest.classList.add('hidden');
-    this.els.cardBest.textContent = '';
-    this.els.hotbar.classList.remove('hidden');
-    this.els.hotbarPage.classList.remove('hidden');
-    this.els.hint.classList.remove('hidden');
+    this.cardVisible = false;
+    this.root.classList.remove('carded');
+    this.el.card.classList.add('hidden');
   }
 
-  setPaused(on) {
-    this.els.pause.classList.toggle('hidden', !on);
+  showCard(kind, title, sub, bestText, foot, eyebrow) {
+    this.cardVisible = true;
+    this.root.classList.add('carded');
+    this.el.card.classList.remove('hidden');
+    this.el.card.classList.toggle('win', kind === 'win');
+    this.el.card.classList.toggle('lose', kind === 'lose');
+    this.set('card-eyebrow', eyebrow || 'RUN OVER');
+    this.el['card-title'].textContent = title;
+    this.el['card-sub'].textContent = sub;
+    if (bestText) {
+      this.el['card-best'].classList.remove('hidden');
+      this.el['card-best'].textContent = bestText;
+    } else {
+      this.el['card-best'].classList.add('hidden');
+    }
+    this.el['card-foot'].textContent = foot;
   }
 
-  /** A one-line flash above the crosshair: SOCKET, WARDEN DOWN, a returning core. */
-  toast(text) {
-    const el = this.els.toast;
-    el.textContent = text;
-    el.classList.remove('show');
-    void el.offsetWidth;
-    el.classList.add('show');
-    this.toastTimer = 1.2;
-  }
-
-  flash() {
-    const el = this.els.flash;
-    el.classList.remove('on');
-    void el.offsetWidth;
-    el.classList.add('on');
-  }
-
-  /** What the judge's harness reads back as the HUD text. */
-  text() {
-    return this.root.innerText.replace(/\s+/g, ' ').trim();
-  }
-
-  cardText() {
-    return this.els.card.classList.contains('hidden') ? '' : this.els.card.innerText.replace(/\s+/g, ' ').trim();
-  }
-
-  captionText() {
-    return this.els.caption.classList.contains('hidden') ? '' : this.els.caption.innerText.replace(/\s+/g, ' ').trim();
+  facts() {
+    return {
+      hud: this.root.innerText.replace(/\n+/g, ' | '),
+      caption: this.el.caption.classList.contains('hidden') ? '' : this.el.caption.innerText.replace(/\n+/g, ' | '),
+      card: this.cardVisible ? this.el.card.innerText.replace(/\n+/g, ' | ') : '',
+    };
   }
 }

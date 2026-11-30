@@ -1,9 +1,9 @@
 {
   "name": "corelight",
   "private": true,
-  "version": "6.0.0",
+  "version": "7.0.0",
   "type": "module",
-  "description": "CORELIGHT — a dusk voxel sky sandbox: five storm islands, eight cores, three wardens, and a gravity flip that drops whatever a brace is not holding",
+  "description": "CORELIGHT v7 — six storm islands at dusk, ten cores, five wardens, sixteen upgrades, and gravity you can turn over",
   "scripts": {
     "serve": "node serve.ts --port 8080",
     "build": "mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts"

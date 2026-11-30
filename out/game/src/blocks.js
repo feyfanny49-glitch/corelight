@@ -1,63 +1,65 @@
-// Job: the twelve block types CORELIGHT is made of — three face colours each, how hard they glow, whether they
-// are see-through, and the one predicate the rest of the game asks ("is this a block?"). The world, the renderer,
-// the hotbar and the mining spark all read this table, so a new material is one entry and nothing else.
+// Job: the palette of the world. Sixteen block types, each with its own dusk colour, a glow flag for the ones
+// that burn (CORE glow, PLASMA pulse, EMBER, MIRROR sky-reflect), a glass flag for transparency, and one hotbar
+// order shared by the DOM hotbar, the number keys and the scroll wheel. Nothing here touches the network.
 
 export const TYPE = {
-  SLATE: 1,
-  SAND: 2,
-  TURF: 3,
-  MOSS: 4,
-  BRACE: 5,
-  GLASS: 6,
-  EMBER: 7,
-  ICE: 8,
-  RUST: 9,
-  SHELL: 10,
-  PLANK: 11,
-  CRYSTAL: 12,
+  SLATE: 'SLATE',
+  SAND: 'SAND',
+  TURF: 'TURF',
+  MOSS: 'MOSS',
+  BRACE: 'BRACE',
+  GLASS: 'GLASS',
+  EMBER: 'EMBER',
+  ICE: 'ICE',
+  RUST: 'RUST',
+  SHELL: 'SHELL',
+  PLANK: 'PLANK',
+  CRYSTAL: 'CRYSTAL',
+  MIRROR: 'MIRROR',
+  PLASMA: 'PLASMA',
+  REEF: 'REEF',
+  SCORCH: 'SCORCH',
 };
 
-/**
- * Every block: `side`, `top` and `bottom` are the three baked face colours, `spark` is the colour of the chips
- * that fly when it breaks, `glow` (0..1) is how much additive light the block wears, and `alpha` below 1 makes
- * it a see-through pane. `anneal` blocks never let unbraced neighbours down (they are their own anchor).
- */
-export const BLOCKS = [
-  null,
-  { id: 1, key: 'slate', name: 'SLATE', side: 0x59617d, top: 0x6e7796, bottom: 0x3b4157, spark: '#9aa5c6', glow: 0, alpha: 1, brace: false },
-  { id: 2, key: 'sand', name: 'SAND', side: 0xd6b184, top: 0xebc99c, bottom: 0xab8b62, spark: '#f0d4a6', glow: 0, alpha: 1, brace: false },
-  { id: 3, key: 'turf', name: 'TURF', side: 0x4d7f57, top: 0x6fa86c, bottom: 0x8a6a48, spark: '#86c78a', glow: 0, alpha: 1, brace: false },
-  { id: 4, key: 'moss', name: 'MOSS', side: 0x3f6b5a, top: 0x548a72, bottom: 0x2b463c, spark: '#79b795', glow: 0, alpha: 1, brace: false },
-  { id: 5, key: 'brace', name: 'BRACE', side: 0xcf8034, top: 0xf0a94f, bottom: 0x8d5320, spark: '#ffc46b', glow: 0.22, alpha: 1, brace: true },
-  { id: 6, key: 'glass', name: 'GLASS', side: 0x9fdcff, top: 0xc6ecff, bottom: 0x7fb6d8, spark: '#d5f2ff', glow: 0.1, alpha: 0.42, brace: false },
-  { id: 7, key: 'ember', name: 'EMBER', side: 0xe2672f, top: 0xff9a45, bottom: 0x9a3d18, spark: '#ffb066', glow: 0.55, alpha: 1, brace: false },
-  { id: 8, key: 'ice', name: 'ICE', side: 0x8fc9e8, top: 0xc7ecfb, bottom: 0x5f93b0, spark: '#d8f3ff', glow: 0.16, alpha: 1, brace: false },
-  { id: 9, key: 'rust', name: 'RUST', side: 0x99583f, top: 0xb97254, bottom: 0x6a3929, spark: '#df8f66', glow: 0, alpha: 1, brace: false },
-  { id: 10, key: 'shell', name: 'SHELL', side: 0x59c9bd, top: 0x8ff4e6, bottom: 0x2f7e78, spark: '#a8fff4', glow: 0.5, alpha: 1, brace: false },
-  { id: 11, key: 'plank', name: 'PLANK', side: 0xb98f5c, top: 0xd6ad77, bottom: 0x87653a, spark: '#e5c391', glow: 0, alpha: 1, brace: false },
-  { id: 12, key: 'crystal', name: 'CRYSTAL', side: 0x62dff5, top: 0xb7f8ff, bottom: 0x3c9cb8, spark: '#c8fbff', glow: 0.8, alpha: 0.86, brace: false },
+// face brightness baked into the box geometry's vertex colours: top, sides, bottom stay distinguishable even
+// without a light, which is what keeps a software rasterizer fast.
+export const FACE_SHADE = { top: 1.0, px: 0.80, nx: 0.68, pz: 0.88, nz: 0.62, bottom: 0.44 };
+
+export const BLOCKS = {
+  SLATE:   { color: 0x5c6684, glow: 0, glass: false, label: 'SLATE',   note: 'island rock' },
+  SAND:    { color: 0xd9b783, glow: 0, glass: false, label: 'SAND',    note: 'soft ledge' },
+  TURF:    { color: 0x74b04c, glow: 0, glass: false, label: 'TURF',    note: 'grass top' },
+  MOSS:    { color: 0x4b7d58, glow: 0, glass: false, label: 'MOSS',    note: 'beacon green' },
+  BRACE:   { color: 0xff8a3c, glow: 0.25, glass: false, label: 'BRACE', note: 'holds through a flip' },
+  GLASS:   { color: 0x9fe2ff, glow: 0.15, glass: true, label: 'GLASS', note: 'see through' },
+  EMBER:   { color: 0xff6a3d, glow: 0.85, glass: false, label: 'EMBER', note: 'hot stone' },
+  ICE:     { color: 0x9fd8ff, glow: 0.2, glass: false, label: 'ICE',    note: 'blue cold' },
+  RUST:    { color: 0xb25a38, glow: 0, glass: false, label: 'RUST',    note: 'dead metal' },
+  SHELL:   { color: 0x6f6a96, glow: 0, glass: false, label: 'SHELL',   note: 'warden plate' },
+  PLANK:   { color: 0xc79a5c, glow: 0, glass: false, label: 'PLANK',   note: 'build wood' },
+  CRYSTAL: { color: 0x5ff2ff, glow: 1.0, glass: false, label: 'CRYSTAL', note: 'core light' },
+  MIRROR:  { color: 0xcfd8ea, glow: 0.35, glass: false, label: 'MIRROR', note: 'sky in a face' },
+  PLASMA:  { color: 0xff5ad1, glow: 0.95, glass: false, label: 'PLASMA', note: 'pulses' },
+  REEF:    { color: 0x2fc7a8, glow: 0.3, glass: false, label: 'REEF',   note: 'wet teal' },
+  SCORCH:  { color: 0x3d2c30, glow: 0.05, glass: false, label: 'SCORCH', note: 'burnt crust' },
+};
+
+export const HOTBAR = [
+  TYPE.PLANK, TYPE.BRACE, TYPE.GLASS, TYPE.SLATE, TYPE.TURF,
+  TYPE.SAND, TYPE.ICE, TYPE.EMBER, TYPE.CRYSTAL,
+  TYPE.MIRROR, TYPE.PLASMA, TYPE.REEF, TYPE.RUST, TYPE.SHELL,
+  TYPE.MOSS, TYPE.SCORCH,
 ];
 
-export const TYPE_COUNT = BLOCKS.length;
-export const CORE_TYPE = TYPE.CRYSTAL;
-export const HOTBAR = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
-export const HOTBAR_PAGES = 2;
-export const PER_PAGE = 9;
+export const isBlock = (type) => typeof type === 'string' && Object.prototype.hasOwnProperty.call(BLOCKS, type);
+export const isBrace = (type) => type === TYPE.BRACE;
+export const isGlass = (type) => Boolean(BLOCKS[type] && BLOCKS[type].glass);
+export const nameOf = (type) => (BLOCKS[type] ? BLOCKS[type].label : String(type));
 
-/** Is this type a block the world holds? */
-export const isBlock = (type) => Number.isInteger(type) && type > 0 && type < TYPE_COUNT;
-
-/** Does this type hold the player out? A glass pane does, a missing cell does not. */
-export const isSolid = (type) => isBlock(type);
-
-/** Is this type its own anchor, so a flip may not dislodge it? */
-export const isBrace = (type) => isBlock(type) && BLOCKS[type].brace;
-
-/** How much additive light this type wears, 0..1. */
-export const glowOf = (type) => (isBlock(type) ? BLOCKS[type].glow : 0);
-
-/** The colour of the chips a broken block throws. */
-export const sparkOf = (type) => (isBlock(type) ? BLOCKS[type].spark : '#ffffff');
-
-/** The block's display name, for the hotbar and the toasts. */
-export const nameOf = (type) => (isBlock(type) ? BLOCKS[type].name : '—');
+export function cssColor(type, shade = 1) {
+  const c = BLOCKS[type] ? BLOCKS[type].color : 0x888888;
+  const r = Math.min(255, Math.round(((c >> 16) & 255) * shade));
+  const g = Math.min(255, Math.round(((c >> 8) & 255) * shade));
+  const b = Math.min(255, Math.round((c & 255) * shade));
+  return 'rgb(' + r + ',' + g + ',' + b + ')';
+}

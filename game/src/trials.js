@@ -1,118 +1,65 @@
-// Job: the four trials the menu offers and the little store behind their BEST lines — what each trial changes
-// about a run (warden count, and whether dying costs you the cores in your hand), plus the localStorage record of
-// best score per trial and the islands already cleared. A trial is a promise the menu makes and the run keeps.
+// Job: the five trials and their saved bests. Each trial sets how many wardens patrol, what a death costs, and
+// whether the sky is dark; BEST values live in localStorage per trial and are written only when a run actually
+// finishes, so the systems overlay shows a score that really happened or an honest "BEST —".
 
 export const TRIALS = [
   {
-    id: 'calm', name: 'CALM', key: '1', wardens: 0, loseCarried: false,
+    key: 'CALM', name: 'CALM', wardens: 0, keycap: '1',
     rule: 'no wardens · learn the flip',
+    lose: 'the void',
   },
   {
-    id: 'drift', name: 'DRIFT', key: '2', wardens: 1, loseCarried: false,
-    rule: '1 warden patrols the drift',
+    key: 'DRIFT', name: 'DRIFT', wardens: 2, keycap: '2',
+    rule: '2 wardens patrol the drift',
+    lose: 'the void, or a warden shove',
   },
   {
-    id: 'gale', name: 'GALE', key: '3', wardens: 3, loseCarried: false,
+    key: 'GALE', name: 'GALE', wardens: 3, keycap: '3',
     rule: '3 wardens · one per outer island',
+    lose: 'the void, or a warden shove',
   },
   {
-    id: 'voidless', name: 'VOIDLESS', key: '4', wardens: 3, loseCarried: true,
-    rule: '3 wardens · dying costs your carried cores',
+    key: 'VOIDLESS', name: 'VOIDLESS', wardens: 5, keycap: '4',
+    rule: '5 wardens · dying costs carried cores',
+    lose: 'the void, or a warden shove',
+  },
+  {
+    key: 'ECLIPSE', name: 'ECLIPSE', wardens: 5, keycap: '5',
+    rule: '5 wardens · night · they charge sooner',
+    lose: 'the void, or a warden shove',
   },
 ];
 
-export const DEFAULT_TRIAL = 'drift';
-export const BEST_KEY = 'corelight.v6.best';
-export const ROSTER_KEY = 'corelight.v6.roster';
+export const TRIAL_BY_KEY = new Map(TRIALS.map((t) => [t.key, t]));
 
-/** Find a trial by id, falling back to the default rather than exploding on a hand-typed URL. */
-export function trialById(id) {
-  return TRIALS.find((trial) => trial.id === id) ?? TRIALS.find((trial) => trial.id === DEFAULT_TRIAL);
-}
+const PREFIX = 'corelight.v7.best.';
 
-/** Find a trial by its number key (1-4), for the menu's keyboard selection. */
-export function trialByKey(key) {
-  return TRIALS.find((trial) => trial.key === String(key)) ?? null;
-}
-
-/** localStorage, but a browser that refuses it (private mode, headless) just loses persistence, never the game. */
-function readJson(key, fallback) {
+export function bestOf(key) {
   try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
-    return parsed ?? fallback;
+    const raw = localStorage.getItem(PREFIX + key);
+    const n = raw === null ? NaN : Number(raw);
+    return Number.isFinite(n) ? n : null;
   } catch {
-    return fallback;
+    return null;
   }
 }
 
-function writeJson(key, value) {
+export function saveBest(key, score) {
+  const prev = bestOf(key);
+  if (prev !== null && score <= prev) return { best: prev, isNew: false };
   try {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    localStorage.setItem(PREFIX + key, String(Math.round(score)));
   } catch {
-    /* persistence is a bonus; a refused write must not stop a run */
+    return { best: Math.round(score), isNew: true };
   }
+  return { best: Math.round(score), isNew: true };
 }
 
-export class TrialBoard {
-  constructor() {
-    const stored = readJson(BEST_KEY, {});
-    this.best = {};
-    for (const trial of TRIALS) {
-      const value = Number(stored[trial.id]);
-      this.best[trial.id] = Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
-    }
-    const roster = readJson(ROSTER_KEY, []);
-    this.clearedIslands = new Set(Array.isArray(roster) ? roster.filter((id) => Number.isInteger(id)) : []);
-    this.selected = DEFAULT_TRIAL;
-  }
+export function bestLabel(key) {
+  const best = bestOf(key);
+  return best === null ? 'BEST —' : 'BEST ' + best.toLocaleString('en-US');
+}
 
-  /** The trial object currently highlighted in the menu. */
-  current() {
-    return trialById(this.selected);
-  }
-
-  select(id) {
-    const trial = trialById(id);
-    this.selected = trial.id;
-    return trial;
-  }
-
-  selectByKey(key) {
-    const trial = trialByKey(key);
-    if (!trial) return null;
-    this.selected = trial.id;
-    return trial;
-  }
-
-  /** The number the menu prints on a trial card: a real score or 0, which the menu renders as "BEST —". */
-  bestOf(id) {
-    return this.best[id] ?? 0;
-  }
-
-  /** A finished run reports its score; true when this run is the new best for its trial. */
-  record(trialId, score) {
-    const value = Math.round(score);
-    if (!Number.isFinite(value) || value <= (this.best[trialId] ?? 0)) return false;
-    this.best[trialId] = value;
-    writeJson(BEST_KEY, this.best);
-    return true;
-  }
-
-  /** Islands cleared survive between runs, so the roster can show CLEARED / NEXT / LOCKED before a run starts. */
-  markIslandCleared(islandId) {
-    if (this.clearedIslands.has(islandId)) return;
-    this.clearedIslands.add(islandId);
-    writeJson(ROSTER_KEY, [...this.clearedIslands].sort((a, b) => a - b));
-  }
-
-  /** The roster line's status for one island: cleared, the next one up, or still locked. */
-  islandStatus(islandId) {
-    if (this.clearedIslands.has(islandId)) return 'cleared';
-    for (let id = 1; id <= 5; id++) {
-      if (!this.clearedIslands.has(id)) return id === islandId ? 'next' : 'locked';
-    }
-    return 'locked';
-  }
+export function trialIndex(key) {
+  return TRIALS.findIndex((t) => t.key === key);
 }
